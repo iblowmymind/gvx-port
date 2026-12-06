@@ -103,7 +103,9 @@ if [ "$HERE" != "$PREFIX" ]; then
     [ -e "$ROOT" ] && { [ -f "$PREFIX/.setup-done" ] || [ -f "$ROOT/.relocated-root" ]; } && {
         echo "replacing the earlier install in $ROOT (your GlobalView desktop data is in it:"
         echo "it is kept as $ROOT.old)"
-        rm -rf "$ROOT.old"; mv "$ROOT" "$ROOT.old"; }
+        # (an earlier $ROOT.old may hold what an earlier update did not carry over: keep it)
+        [ -e "$ROOT.old" ] && mv "$ROOT.old" "$ROOT.old.$(date +%Y%m%d-%H%M%S)"
+        mv "$ROOT" "$ROOT.old"; }
     rm -rf "$REPO"
     # tar keeps the links and modes (cp -a is not the same everywhere)
     (cd "$HERE" && tar cf - root gvx-port) | (cd "$PREFIX" && tar xpf -)
@@ -119,6 +121,27 @@ fi
 if [ -d "$ROOT.old/opt/XSoft/GVX/system/ns" ] && [ ! -e "$ROOT/opt/XSoft/GVX/system/ns" ] && [ "${GVX_FRESH:-no}" != yes ]; then
     mv "$ROOT.old/opt/XSoft/GVX/system/ns" "$ROOT/opt/XSoft/GVX/system/ns"
     echo "kept the GlobalView file system (NS volume) of the earlier install"
+fi
+# ... and what else belongs to the user rather than to the release: the File Service volumes,
+# the license, the XNS host number, the logs.  (The rest of the earlier install, the File
+# Service's own state in scsx/bs5800 included, stays in $ROOT.old.)
+if [ -d "$ROOT.old/opt/XSoft" ] && [ "${GVX_FRESH:-no}" != yes ]; then
+    O=$ROOT.old/opt/XSoft; N=$ROOT/opt/XSoft
+    if [ $SDS = yes ] && [ -n "$(ls -A "$O/SDS/XNSfileServers" 2>/dev/null)" ] && [ -z "$(ls -A "$N/SDS/XNSfileServers" 2>/dev/null)" ]; then
+        mkdir -p "$N/SDS"; rm -rf "$N/SDS/XNSfileServers"
+        mv "$O/SDS/XNSfileServers" "$N/SDS/XNSfileServers"
+        echo "kept the File Service volumes (SDS/XNSfileServers) of the earlier install"
+    fi
+    if [ -z "$LICENSE" ] && [ -s "$O/License/license.dat" ] && [ ! -s "$N/License/license.dat" ]; then
+        mkdir -p "$N/License"; cp -p "$O/License/license.dat" "$N/License/license.dat"
+    fi
+    for f in "$O"/Comm/hostid.*; do
+        [ -f "$f" ] && [ ! -e "$N/Comm/$(basename "$f")" ] && mkdir -p "$N/Comm" && cp -p "$f" "$N/Comm/"
+    done
+    if [ -d "$O/logs" ]; then
+        mkdir -p "$N/logs"
+        for f in "$O"/logs/*; do [ -e "$f" ] && [ ! -e "$N/logs/$(basename "$f")" ] && cp -pR "$f" "$N/logs/"; done
+    fi
 fi
 chmod -R u+w "$ROOT"
 
