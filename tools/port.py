@@ -43,7 +43,9 @@ def main():
         # GlobalView's NS filing system (system/ns) holds its own files, catalogued with
         # their sizes; SPARC programs stored there (helpers that applications copy out and
         # start) stay SPARC and run through the sparcexec binfmt handler
-        dns[:] = [d for d in dns if not (os.path.basename(dp) == 'system' and d == 'ns') and d != '.sparc-originals']
+        # (the File Service volumes, SDS/XNSfileServers, hold the users' files: never touched)
+        dns[:] = [d for d in dns if not (os.path.basename(dp) == 'system' and d == 'ns')
+                  and d not in ('.sparc-originals', 'XNSfileServers')]
         for fn in fns:
             p = os.path.join(dp, fn)
             if os.path.islink(p):
