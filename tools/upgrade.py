@@ -33,8 +33,8 @@ What is kept (paths under root/opt/XSoft; see docs/NOTES.md "Upgrades"):
     (EXCLUDE below).  The release's own .sparc-originals stay its own, but extra originals
     made when a service's setup copied a translated program are carried by 3: the integrity
     checks read them through the copied program's path.  The native code cache (GVX/native)
-    is carried only with --keep-native, i.e. when the translator and runtime of both releases
-    are the same; otherwise GlobalView translates again what the release did not bring.
+    is carried with --keep-native; cached files that also exist in the release stay the
+    release's, and only cache entries the release does not have are carried.
 
 A translated program that a service copied to another place in its area when it was set up
 (the File Service's Install Service takes p10.v5 and fsadm5 out of FS into bin and

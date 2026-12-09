@@ -186,12 +186,10 @@ if [ $SDS = no ]; then
     python3 "$HERE/gvx-port/tools/variant.py" apply "$NEWROOT" "$HERE/variants/nosds.tar"
 fi
 if [ $MODE = upgrade ]; then
-    # the native code cache holds what GlobalView translated itself: usable by this release
-    # when its translator and runtime are the ones the cache was made with
-    KEEPNATIVE=
-    abi=$(info "$PREFIX/release.info" RELEASE_ABI)
-    [ -n "$abi" ] && [ "$abi" = "$(info "$HERE/release.info" RELEASE_ABI)" ] && KEEPNATIVE=--keep-native
-    python3 "$HERE/gvx-port/tools/upgrade.py" "$ROOT" "$NEWROOT" $KEEPNATIVE ||
+    # the native code cache holds what GlobalView translated itself.  Keep it across
+    # upgrades: cached files are extra files in native/, while the release's own native
+    # programs and modules win when both exist.
+    python3 "$HERE/gvx-port/tools/upgrade.py" "$ROOT" "$NEWROOT" --keep-native ||
         { rm -rf "$NEWROOT"; die "the upgrade failed; the install in $PREFIX is unchanged"; }
     # the earlier programs (no user data is left in them)
     BACKUP=$PREFIX/root.old-$OLD
