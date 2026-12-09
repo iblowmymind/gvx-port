@@ -1682,17 +1682,28 @@ int rt_host_exec(const char *p, char **argv, char **envp)
         if (k == 2) nargv[k++] = (char *)p;
         nargv[k] = 0;
         if (rt_trace) rt_log("execve(\"%s\") via sparcexec", p);
+        else rt_log("execve(\"%s\")", p);
         fflush(NULL);
         execve(sx, nargv, envp);
+        {
+            int e = errno;
+            rt_log("execve(\"%s\") via sparcexec failed: %s", p, strerror(e));
+            errno = e;
+        }
         return -1;
     }
     if (rt_trace) {
         char ab[2048]; int o = 0;
         for (int k = 0; argv[k] && o < 2000; k++) o += snprintf(ab + o, sizeof ab - o, " '%s'", argv[k]);
         rt_log("execve(\"%s\")%s", p, ab);
-    }
+    } else rt_log("execve(\"%s\")", p);
     fflush(NULL);
     execve(p, argv, envp);
+    {
+        int e = errno;
+        rt_log("execve(\"%s\") failed: %s", p, strerror(e));
+        errno = e;
+    }
     return -1;
 }
 
@@ -1725,6 +1736,7 @@ restart:
     }
     case 1:     /* exit */
         if (rt_trace) rt_log("exit(%d)", SA(0));
+        else if (getenv("GVX_EXECED_HELPER")) rt_log("execed helper exit(%d)", SA(0));
         rt_sync_shared(0, 0xffffffffu, 0);
         fflush(NULL);
         _exit(SA(0));

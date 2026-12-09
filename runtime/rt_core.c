@@ -1058,6 +1058,7 @@ int main(int argc, char **argv, char **envp)
     }
     const char *pn = strrchr(argv[0], '/');
     rt_progname = pn ? pn + 1 : argv[0];
+    if (getenv("GVX_EXECED_HELPER")) rt_log("execed helper start: %s", getenv("GVX_EXECED_HELPER"));
     parse_trace();
     pagesize_init();
     reserve_space();
