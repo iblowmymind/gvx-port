@@ -173,7 +173,7 @@ def plan(old, new, keep_native):
                 continue
             o, n = os.path.join(old, rel), os.path.join(new, rel)
             if not os.path.lexists(n):
-                if reldir == NATIVE and not (f.endswith('.so') or f.startswith('exec-')):
+                if reldir == NATIVE and not (f.endswith(('.so', '.abi')) or f.startswith('exec-')):
                     continue   # helpers of the old release
                 moves.append((rel, 'only in the old install'))
             elif under(rel, AREAS) and not under(rel, AREA_RELEASE) and f not in AREA_RELEASE_NAMES and not os.path.islink(o) and not is_program(o) and not is_program(n) \

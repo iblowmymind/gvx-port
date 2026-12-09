@@ -85,8 +85,8 @@ port_stamp() {
         "$REPO"/tools/port.py "$REPO"/tools/build_xnskernel.py "$REPO"/tools/hostcc.py 2>/dev/null | cksum | cut -d' ' -f1
 }
 port_done() { stage_done port && [ "$(cat "$PREFIX/.done-port")" = "$(port_stamp)" ]; }
-# the application modules are translated again when the translator changed
-mod_stamp() { cat "$REPO"/translator/*.py "$REPO"/runtime/cpu.h "$REPO"/tools/modport.py "$REPO"/tools/prebuild_ns.py | cksum | cut -d' ' -f1; }
+# the application modules and cached helper executables are translated again when their inputs changed
+mod_stamp() { cat "$REPO"/translator/*.py "$REPO"/runtime/*.[chS] "$REPO"/tools/hostcc.py "$REPO"/tools/modport.py "$REPO"/tools/prebuild_ns.py "$REPO"/tools/cache_abi.py 2>/dev/null | cksum | cut -d' ' -f1; }
 mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_stamp)" ]; }
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
@@ -203,8 +203,8 @@ if ! port_done; then
 fi
 if [ -z "$NOMOD" ] && ! mod_done; then
     if stage_done modules; then
-        say "The translator changed: translating the application modules again"
-        rm -f "$ROOT"/opt/XSoft/GVX/native/*.so "$ROOT"/opt/XSoft/GVX/native/exec-[0-9a-f]*
+        say "The translation inputs changed: translating the application modules again"
+        rm -f "$ROOT"/opt/XSoft/GVX/native/*.so "$ROOT"/opt/XSoft/GVX/native/*.so.abi "$ROOT"/opt/XSoft/GVX/native/exec-[0-9a-f]*
     else say "Translating the application modules (the longest step)"; fi
     dirs="$ROOT/opt/XSoft/GVX/system/ns"; [ -d "$ROOT/opt/XSoft/GVX/newAppls" ] && dirs="$dirs $ROOT/opt/XSoft/GVX/newAppls"
     python3 "$REPO/tools/modport.py" scan --cache "$ROOT/opt/XSoft/GVX/native" $dirs | tail -3

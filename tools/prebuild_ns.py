@@ -14,6 +14,7 @@ import argparse, concurrent.futures, hashlib, os, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from modport import elf_extent
+from cache_abi import abi as cache_abi
 BUILD_PY = os.path.join(os.path.dirname(HERE), 'translator', 'build.py')
 
 
@@ -53,6 +54,14 @@ def main():
     a = ap.parse_args()
     root = os.path.abspath(a.root)
     native = os.path.join(root, 'opt/XSoft/GVX/native')
+    abi = cache_abi()
+
+    def fresh(p):
+        try:
+            return os.path.exists(p) and open(p + '.abi').read().strip() == abi
+        except OSError:
+            return False
+
     todo = {}
     gvx = os.path.join(root, 'opt/XSoft/GVX')
     for top in ('system/ns', 'newAppls'):
@@ -63,7 +72,7 @@ def main():
                     continue
                 for img in embedded_execs(p):
                     k = hashlib.sha1(img).hexdigest()
-                    if not os.path.exists(os.path.join(native, 'exec-' + k)):
+                    if not fresh(os.path.join(native, 'exec-' + k)):
                         todo.setdefault(k, img)
     print(f'{len(todo)} SPARC programs for the NS volume to translate', flush=True)
 
@@ -81,6 +90,8 @@ def main():
             return f'!! exec-{k}: {(r.stdout + r.stderr)[-300:]}'
         os.chmod(exe + '.tmp', 0o755)
         os.replace(exe + '.tmp', exe)
+        with open(exe + '.abi', 'w') as f:
+            f.write(abi + '\n')
         return f'   exec-{k} ({len(img)} bytes)'
 
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:

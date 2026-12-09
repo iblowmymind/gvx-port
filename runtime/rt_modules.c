@@ -116,6 +116,41 @@ static const char *cache_dir(void)
     return d && *d ? d : rt_hpath("/opt/XSoft/GVX/native", b, sizeof b);
 }
 
+/* activation stamps the cache format/runtime inputs in .cache-abi; modport records the
+   stamp used for each translation in FILE.abi.  No stamp file: an unactivated/test cache,
+   for which the pre-ABI behavior is preserved. */
+static int cache_fresh(const char *path)
+{
+    if (access(path, R_OK)) return 0;
+    static int tried;
+    static char abi[128];
+    if (!tried) {
+        tried = 1;
+        char ap[512];
+        snprintf(ap, sizeof ap, "%s/.cache-abi", cache_dir());
+        int fd = open(ap, O_RDONLY);
+        if (fd >= 0) {
+            ssize_t n = read(fd, abi, sizeof abi - 1);
+            close(fd);
+            if (n > 0) {
+                abi[n] = 0;
+                while (n > 0 && (abi[n - 1] == '\n' || abi[n - 1] == '\r' || abi[n - 1] == ' ' || abi[n - 1] == '\t')) abi[--n] = 0;
+            }
+        }
+    }
+    if (!abi[0]) return 1;
+    char sp[520], built[128];
+    snprintf(sp, sizeof sp, "%s.abi", path);
+    int fd = open(sp, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, built, sizeof built - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    built[n] = 0;
+    while (n > 0 && (built[n - 1] == '\n' || built[n - 1] == '\r' || built[n - 1] == ' ' || built[n - 1] == '\t')) built[--n] = 0;
+    return !strcmp(abi, built);
+}
+
 /* ------------------------------------------------------------------ registry (shared by VPs) */
 static char reg_path[256];
 static off_t reg_seen;
@@ -305,7 +340,7 @@ int rt_module_register_image(const uint8_t *img, size_t n, const uint32_t *bases
     snprintf(key, sizeof key, "%016llx-%zx", (unsigned long long)fnv64(img, n), n);
     char so[512];
     snprintf(so, sizeof so, "%s/%s.so", cache_dir(), key);
-    if (access(so, R_OK)) {
+    if (!cache_fresh(so)) {
         char tmp[] = "/tmp/.gvxmodimg-XXXXXX";
         int fd = mkstemp(tmp);
         if (fd < 0) return -1;
@@ -363,7 +398,7 @@ void rt_hook_il_loaded(CPU *C, uint32_t pc)
     free(d);
     char so[512];
     snprintf(so, sizeof so, "%s/%s.so", cache_dir(), key);
-    if (access(so, R_OK) && translate_module(hpath, foff, n, key)) {
+    if (!cache_fresh(so) && translate_module(hpath, foff, n, key)) {
         rt_log("module load: NO NATIVE CODE for %s (%s); calls into it will fail", gpath, key);
         return;
     }

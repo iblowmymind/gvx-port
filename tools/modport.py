@@ -19,6 +19,7 @@ SPARC2C = os.path.join(REPO, 'translator', 'sparc2c.py')
 RT = os.path.join(REPO, 'runtime')
 sys.path.insert(0, HERE)
 import hostcc
+from cache_abi import abi as cache_abi
 DEFAULT_CACHE = '/opt/XSoft/GVX/native'
 CC = os.environ.get('CC', 'clang')
 
@@ -107,6 +108,8 @@ def build(img, out, name='module'):
             raise RuntimeError(r.stdout + r.stderr)
         os.chmod(tmp, 0o755)
         os.replace(tmp, out)
+        with open(out + '.abi', 'w') as f:
+            f.write(cache_abi() + '\n')
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -148,6 +151,14 @@ def cmd_scan(argv):
         cache = argv[1]
         argv = argv[2:]
     os.makedirs(cache, exist_ok=True)
+    abi = cache_abi()
+
+    def fresh(p):
+        try:
+            return os.path.exists(p) and open(p + '.abi').read().strip() == abi
+        except OSError:
+            return False
+
     todo = {}
     for p in argv:
         files = [p] if os.path.isfile(p) else [os.path.join(dp, f) for dp, _, fs in os.walk(p) for f in fs]
@@ -158,7 +169,7 @@ def cmd_scan(argv):
                 k = key_of(img)
                 if k not in todo:
                     todo[k] = (path, off, img)
-    need = {k: v for k, v in todo.items() if not os.path.exists(os.path.join(cache, k + '.so'))}
+    need = {k: v for k, v in todo.items() if not fresh(os.path.join(cache, k + '.so'))}
     print(f'{len(todo)} distinct modules, {len(need)} to translate into {cache}', flush=True)
     t0 = time.time()
     fails = 0
