@@ -16,6 +16,7 @@ log=$cache/exec-build.log   # shared by every user GlobalView runs programs as
 trace=$cache/exec-trace.log
 { [ -w "$log" ] || { [ ! -e "$log" ] && [ -w "$cache" ]; }; } || log=/dev/null
 { [ -w "$trace" ] || { [ ! -e "$trace" ] && [ -w "$cache" ]; }; } || trace=/dev/null
+echo "$(date +%T) start $$ $f" >>"$trace" 2>/dev/null
 # a translation linked with an older runtime is rebuilt (the runtime is where fixes land);
 # a prebuilt release (REPO/.prebuilt) keeps the translations it came with
 stale() { [ ! -x "$exe" ] || { [ ! -f "$REPO/.prebuilt" ] && [ -n "$(find "$REPO/runtime" -newer "$exe" -name '*.[ch]' 2>/dev/null | head -1)" ]; }; }
@@ -36,6 +37,10 @@ if stale; then
     ) 2>>"$log"
     rmdir "$lock" 2>/dev/null
 fi
-[ -x "$exe" ] || { echo "sparcexec: no native translation of $f" >&2; exit 126; }
+[ -x "$exe" ] || {
+    echo "$(date +%T) fail $$ $f" >>"$trace" 2>/dev/null
+    echo "sparcexec: no native translation of $f" >&2
+    exit 126
+}
 echo "$(date +%T) exec $$ $f" >>"$trace" 2>/dev/null
 GVX_EXECED_HELPER=$f exec -a "$a0" "$exe" "$@"
