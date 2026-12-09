@@ -1618,7 +1618,8 @@ int rt_host_exec(const char *p, char **argv, char **envp)
        "/usr/bin/cancel <id>"): the host shell would find the host's commands, so
        point them at the native shims (tools/gvx-lp.py) when those are installed */
     static char shcmd[8192], shcmd2[8192];
-    if (argv[0] && argv[1] && argv[2] && !strcmp(argv[1], "-c") && strlen(argv[2]) < 4096) {
+    int shellcmd = argv[0] && argv[1] && argv[2] && !strcmp(argv[1], "-c");
+    if (shellcmd && strlen(argv[2]) < 4096) {
         if (rt_rewrite_cmd(argv[2], shcmd, sizeof shcmd)) argv[2] = shcmd;
         /* a SPARC program run by the shell (the font rasterizer GlobalView keeps in its NS
            volume): through sparcexec, which the host shell does not know about */
@@ -1696,7 +1697,8 @@ int rt_host_exec(const char *p, char **argv, char **envp)
         char ab[2048]; int o = 0;
         for (int k = 0; argv[k] && o < 2000; k++) o += snprintf(ab + o, sizeof ab - o, " '%s'", argv[k]);
         rt_log("execve(\"%s\")%s", p, ab);
-    } else rt_log("execve(\"%s\")", p);
+    } else if (shellcmd) rt_log("execve(\"%s\") -c '%.1000s'", p, argv[2]);
+    else rt_log("execve(\"%s\")", p);
     fflush(NULL);
     execve(p, argv, envp);
     {
