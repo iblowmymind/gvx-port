@@ -301,9 +301,15 @@ static uint32_t t_exit(CPU *C)
     while (natexit) rt_call_guest(C, atexit_fns[--natexit], 0);
     fflush(NULL);
     if (rt_trace) rt_log("exit(%d)", st);
+    else if (getenv("GVX_EXECED_HELPER")) rt_log("execed helper exit(%d)", st);
     _exit(st);
 }
-static uint32_t t__exit(CPU *C) { fflush(NULL); _exit(SA(0)); }
+static uint32_t t__exit(CPU *C)
+{
+    fflush(NULL);
+    if (getenv("GVX_EXECED_HELPER")) rt_log("execed helper exit(%d)", SA(0));
+    _exit(SA(0));
+}
 static uint32_t t_time(CPU *C)
 {
     time_t t = time(NULL);
