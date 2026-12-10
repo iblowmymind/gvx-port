@@ -115,7 +115,7 @@ typedef struct gcst { uint32_t id; uint32_t func, fg, bg; int mono; struct gcst 
 
 typedef struct winstate {
     uint32_t id;
-    int transient, fixed, focus_hints_sent;
+    int transient, fixed, focus_hints_sent, override_redirect;
     uint32_t return_focus;
     uint16_t width, height;
     uint8_t *hints; size_t nhints;
@@ -289,8 +289,8 @@ static void init_quartz_compat(void)
    Let quartz-wm set the input focus for those dialogs directly by inserting a
    corrected WM_HINTS property before they are mapped.  The correction is inserted
    into the proxied request stream: an independent upstream connection would race
-   CreateWindow/MapWindow.  Only fixed-size transients are changed, so popups and
-   ordinary document windows keep GlobalView's global-active focus model. */
+   CreateWindow/MapWindow.  Only fixed-size transients are changed; override-redirect
+   popups and ordinary document windows keep GlobalView's global-active focus model. */
 static winstate_t *winstate_get(conn_t *c, uint32_t win, int create)
 {
     for (winstate_t *w = c->winstates; w; w = w->next) if (w->id == win) return w;
@@ -313,7 +313,7 @@ static void quartz_focus_transient(conn_t *c, uint32_t win)
 {
     if (!quartz_wm) return;
     winstate_t *w = winstate_get(c, win, 0);
-    if (!w || !w->transient || !w->fixed || w->focus_hints_sent || !w->hints || w->nhints < 8) return;
+    if (!w || !w->transient || !w->fixed || w->override_redirect || w->focus_hints_sent || !w->hints || w->nhints < 8) return;
     uint8_t *hints = malloc(w->nhints);
     memcpy(hints, w->hints, w->nhints);
     if (!(r32(c, hints) & 1) || r32(c, hints + 4) != 0) { free(hints); return; }
@@ -706,6 +706,14 @@ static void handle_request(conn_t *c, uint8_t *q, size_t len)
             w->width = r16(c, q + 16);
             w->height = r16(c, q + 18);
         }
+        if (len >= 36) {
+            uint32_t mask = r32(c, q + 28);
+            if (mask & (1u << 9)) {   /* CWOverrideRedirect */
+                uint32_t n = __builtin_popcount(mask & ((1u << 9) - 1));
+                if (32 + n * 4 + 4 <= len)
+                    w->override_redirect = r32(c, q + 32 + n * 4) != 0;
+            }
+        }
         if (parent == c->rootwin) idput(&c->toplevel, win, 1);
         else { iddel(&c->toplevel, win); iddel(&c->mapped, win); }
     } else if (op == 4 && len >= 8) {   /* DestroyWindow */
@@ -788,6 +796,13 @@ static void handle_request(conn_t *c, uint8_t *q, size_t len)
     case 2: {   /* ChangeWindowAttributes */
         static const int pb[] = {1, 3, 8};
         uint32_t mask = len >= 12 ? r32(c, q + 8) : 0;
+        uint32_t win = len >= 8 ? r32(c, q + 4) : 0;
+        winstate_t *w = winstate_get(c, win, 0);
+        if (w && (mask & (1u << 9))) {   /* CWOverrideRedirect */
+            uint32_t n = __builtin_popcount(mask & ((1u << 9) - 1));
+            if (12 + n * 4 + 4 <= len)
+                w->override_redirect = r32(c, q + 12 + n * 4) != 0;
+        }
         map_values(c, q + 12, mask, pb, 3, 13);
         bput(&c->sout, q, len);
         return;
