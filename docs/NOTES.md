@@ -65,6 +65,8 @@ printer engine (and GVDS print-service engine): **HP LaserJet III** (PCL5).
 * Grace: if `lm_checkout` fails, `timeStamp()` accepts it anyway while
   `time() < installationTime + 6 days` (installationTime = timestamp.tmp XOR 0x32f4f75).
   Before the fixes below *every* checkout failed, so GVX silently ran on that grace period.
+* `startgvx` must not reject a missing `license.dat` itself: without the file the broker's
+  checkout fails with `LM_NOCONFFILE`, and the same grace fallback applies until it expires.
 * Bugs found and fixed:
   1. runtime stdio: FLEXlm rewinds the license file behind stdio's back (`lseek` on
      `fp->_file`, then clears `_IOEOF|_IOERR` in `fp->_flag`).  Guest FILE flags now mirror
