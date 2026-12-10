@@ -115,12 +115,10 @@ typedef struct gcst { uint32_t id; uint32_t func, fg, bg; int mono; struct gcst 
 
 typedef struct winstate {
     uint32_t id;
-    int transient, fixed, focus_hints_sent, expose_selected, expose_sent;
+    int transient, fixed, focus_hints_sent;
     uint32_t return_focus;
     uint16_t width, height;
-    uint8_t configure[32]; int have_configure;
     uint8_t *hints; size_t nhints;
-    uint8_t queue[8][32]; int nqueue;  /* delayed ConfigureNotify events */
     struct winstate *next;
 } winstate_t;
 
@@ -158,8 +156,6 @@ typedef struct conn {
     uint64_t last_map_ms;
     uint32_t raise_win;        /* replacement to raise once quartz-wm has finished unmapping its predecessor */
     uint64_t raise_due_ms;
-    uint32_t expose_win;       /* corrected dialog due a replayed expose */
-    uint64_t expose_due_ms;
     struct conn *next;
 } conn_t;
 
@@ -336,8 +332,21 @@ static void quartz_focus_transient(conn_t *c, uint32_t win)
     memcpy(r + 24, hints, w->nhints);
     bput(&c->sout, r, n);
     note_upstream_request(c);
+
+    /* Set override-redirect so quartz-wm does not reparent the dialog.
+       Reparenting generates multiple rounds of ConfigureNotify/Expose that
+       deadlock PCR's cross-process expose synchronisation.  Without it the
+       dialog paints and accepts input immediately. */
+    uint8_t orr[16] = {2, 0};   /* ChangeWindowAttributes */
+    w16(c, orr + 2, sizeof orr / 4);
+    w32(c, orr + 4, win);
+    w32(c, orr + 8, 0x200);   /* CWOverrideRedirect */
+    w32(c, orr + 12, 1);
+    bput(&c->sout, orr, sizeof orr);
+    note_upstream_request(c);
+
     w->focus_hints_sent = 1;
-    if (trace_req) fprintf(stderr, "x8proxy: corrected focus hints for dialog %#x\n", win);
+    if (trace_req) fprintf(stderr, "x8proxy: corrected focus hints + override-redirect for dialog %#x\n", win);
     free(hints);
     free(r);
 }
@@ -367,34 +376,9 @@ static void quartz_set_input_focus(conn_t *c, uint32_t win)
     c->focus_win = win;
 }
 
-/* quartz-wm reparents and configures a transient while GlobalView is still
-   selecting input on it.  When the real Expose/ConfigureNotify pair arrives before
-   that final event-mask selection it is lost, and the confirmation code repaints
-   only when its long timeout runs.  Once exposure events have actually been
-   selected on a corrected dialog, replay one expose for the whole window. */
-static void quartz_expose_dialog(conn_t *c, winstate_t *w)
-{
-    /* Deliver queued ConfigureNotify events first so the type-22 handler
-       can initialise the window tree before the Expose triggers repaint. */
-    for (int i = 0; i < w->nqueue; i++) {
-        w16(c, w->queue[i] + 2, c->seq);
-        bput(&c->cout, w->queue[i], 32);
-    }
-    if (w->nqueue && trace_req)
-        fprintf(stderr, "x8proxy: delivered %d queued configures for dialog %#x\n", w->nqueue, w->id);
-    w->nqueue = 0;
-    uint8_t e[32] = {12, 0};
-    w16(c, e + 2, c->seq);
-    w32(c, e + 4, w->id);
-    w16(c, e + 8, 0);
-    w16(c, e + 10, 0);
-    w16(c, e + 12, w->width);
-    w16(c, e + 14, w->height);
-    w16(c, e + 16, 0);         /* count */
-    bput(&c->cout, e, sizeof e);
-    w->expose_sent = 1;
-    if (trace_req) fprintf(stderr, "x8proxy: replayed expose for dialog %#x\n", w->id);
-}
+/* With override-redirect set on corrected dialogs, quartz-wm does not reparent
+   them, so there are no extra ConfigureNotify/Expose rounds.  The natural Expose
+   events reach the client in order and the PCR synchronisation works correctly. */
 
 static int change_event_mask(conn_t *c, const uint8_t *q, size_t len, uint32_t *events)
 {
@@ -722,14 +706,6 @@ static void handle_request(conn_t *c, uint8_t *q, size_t len)
             w->width = r16(c, q + 16);
             w->height = r16(c, q + 18);
         }
-        if (len >= 36) {
-            uint32_t mask = r32(c, q + 28);
-            if (mask & (1u << 11)) {   /* CWEventMask */
-                uint32_t n = __builtin_popcount(mask & ((1u << 11) - 1));
-                if (32 + n * 4 + 4 <= len && (r32(c, q + 32 + n * 4) & (1u << 15)))
-                    w->expose_selected = 1;   /* ExposureMask */
-            }
-        }
         if (parent == c->rootwin) idput(&c->toplevel, win, 1);
         else { iddel(&c->toplevel, win); iddel(&c->mapped, win); }
     } else if (op == 4 && len >= 8) {   /* DestroyWindow */
@@ -811,22 +787,9 @@ static void handle_request(conn_t *c, uint8_t *q, size_t len)
     }
     case 2: {   /* ChangeWindowAttributes */
         static const int pb[] = {1, 3, 8};
-        uint32_t win = len >= 8 ? r32(c, q + 4) : 0;
         uint32_t mask = len >= 12 ? r32(c, q + 8) : 0;
-        uint32_t events = 0;
-        change_event_mask(c, q, len, &events);
-        winstate_t *w = winstate_get(c, win, 0);
-        if (w && (events & (1u << 15))) w->expose_selected = 1;   /* ExposureMask */
-        int expose = quartz_wm && w && w->focus_hints_sent && w->expose_selected &&
-                     !w->expose_sent && idget(&c->mapped, win, 0);
         map_values(c, q + 12, mask, pb, 3, 13);
         bput(&c->sout, q, len);
-        if (expose && !c->expose_win) {
-            /* Let the short burst of post-map initialisation requests finish first. */
-            c->expose_win = win;
-            c->expose_due_ms = now_ms() + 30;
-            if (trace_req) fprintf(stderr, "x8proxy: scheduled expose replay for dialog %#x\n", win);
-        }
         return;
     }
     case 4: pend_add(c, RP_WINATTR); break;
@@ -1086,34 +1049,9 @@ static void handle_server_packet(conn_t *c, uint8_t *r, size_t len)
     }
     if (r[0] != 1) {   /* event */
         if ((r[0] & 0x7f) == 9 && len >= 8) quartz_note_focus(c, r32(c, r + 4));   /* FocusIn */
-        if ((r[0] & 0x7f) == 22 && len >= 32) {   /* ConfigureNotify */
-            winstate_t *w = winstate_get(c, r32(c, r + 8), 0);
-            if (!w || !w->focus_hints_sent) w = winstate_get(c, r32(c, r + 4), 0);
-            if (w && w->focus_hints_sent && !w->expose_sent) {
-                /* quartz-wm reparenting generates multiple rounds of ConfigureNotify
-                   before the dialog's initialisation completes.  Queue them for
-                   ordered delivery after the burst, so window tree initialisation
-                   happens correctly but without interleaving Expose events that
-                   deadlock PCR's cross-process expose synchronisation. */
-                if (w->nqueue < 8) {
-                    memcpy(w->queue[w->nqueue], r, 32);
-                    w->nqueue++;
-                }
-                memcpy(w->configure, r, 32);
-                w->have_configure = 1;
-                if (trace_req) fprintf(stderr, "x8proxy: queued configure %d for dialog %#x\n", w->nqueue, w->id);
-                return;
-            }
-        }
-        if ((r[0] & 0x7f) == 12 && len >= 32) {   /* Expose */
-            winstate_t *w = winstate_get(c, r32(c, r + 4), 0);
-            if (w && w->focus_hints_sent && !w->expose_sent) {
-                /* Suppress early Expose events; one clean expose is replayed
-                   after the queued ConfigureNotify events are delivered. */
-                if (trace_req) fprintf(stderr, "x8proxy: suppressed early expose for dialog %#x\n", w->id);
-                return;
-            }
-        }
+        /* Override-redirect dialogs are not reparented by quartz-wm, so there
+           are no extra ConfigureNotify/Expose rounds and no synchronisation
+           deadlock.  No event suppression or queuing is needed. */
         bput(&c->cout, r, len);
         return;
     }
@@ -1399,12 +1337,6 @@ static void run_due_raises(void)
     if (!quartz_wm || !wm_dpy) return;
     uint64_t now = now_ms();
     for (conn_t *c = conns; c; c = c->next) {
-        if (c->expose_win && c->expose_due_ms <= now) {
-            uint32_t win = c->expose_win;
-            c->expose_win = 0;
-            winstate_t *w = winstate_get(c, win, 0);
-            if (w && !w->expose_sent && idget(&c->mapped, win, 0)) quartz_expose_dialog(c, w);
-        }
         if (!c->raise_win || c->raise_due_ms > now) continue;
         uint32_t win = c->raise_win;
         c->raise_win = 0;
@@ -1493,7 +1425,7 @@ int main(int argc, char **argv)
         for (conn_t *c = conns; c; c = c->next) {
             uint64_t due = 0;
             if (c->raise_win) due = c->raise_due_ms;
-            if (c->expose_win && (!due || c->expose_due_ms < due)) due = c->expose_due_ms;
+
             if (!due) continue;
             int wait = due <= now ? 0 : (int)(due - now);
             if (timeout < 0 || wait < timeout) timeout = wait;
