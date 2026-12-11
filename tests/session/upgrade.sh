@@ -13,8 +13,8 @@
 #   1. B is added; with a session of A running, release use, backup create and restore are
 #      refused
 #   2. release use B, boot: B's script and programs in effect (the stale-shadow rule hides
-#      the copies made under A: fixval's px2.v2, the user's w4w611t), fixval ran again
-#      (fixval.stamp names B, its copy of px2.v2 was made from B's), the new version of the
+#      the copies made under A: fixval's px2.v2, the user's w4w611t), fixval ran again and
+#      accepted B's px2.v2 (fixval.stamp names B), the new version of the
 #      application was installed, the user's data file and new file are kept
 #   3. release use A, boot: A's files in effect again, the user's change of the program file
 #      is back (its copy was made under A), fixval ran again for A
@@ -55,15 +55,15 @@ xws=$RB/port-root/opt/XSoft/GVX/system/bin/XWSScript
 grep -q '^#  Start GV$' "$xws" || fail "XWSScript has no '#  Start GV' line"
 awk '/^#  Start GV$/ { print "echo upgrade-test-B > $XWS_TOPDIR/misc/upgrade-test" } { print }' "$xws" >"$U/xws" &&
     cat "$U/xws" >"$xws" || fail "cannot change XWSScript"
-# the SDS program: fixval checks each program's version trailer, so B's px2.v2 is the copy
-# fixval stamped under A
+# the SDS program: fixval checks each program's version trailer (with the file's time), so
+# B's px2.v2 is the copy fixval stamped under A
 sha() { "$G" lookup "$1" "$2" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9a-f]+$/ && length($i) == 64) print $i }'; }
 pxa=$(sha "$RA/vfs-sds.idx" /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2)
 px=$RB/variants/sds/opt/XSoft/SDS/scsx/bs5800/bin/px2.v2
 pxd=$GVX_HOME/data/sds/scsx/bs5800/bin/px2.v2
 case $("$G" meta "$pxd") in *"origin=$pxa "*) ;; *) fail "no copy of px2.v2 that fixval made under $A in data/sds" ;; esac
 cmp -s "$pxd" "$px" && fail "fixval's copy of px2.v2 is the same as $A's"
-cp "$pxd" "$px" || fail "cannot change px2.v2"
+cp -p "$pxd" "$px" || fail "cannot change px2.v2"
 # the program file the user changes
 F=/opt/XSoft/GVX/msfilters/w4w611t
 [ -f "$RB/root$F" ] || fail "no $F in $A"
@@ -121,15 +121,21 @@ pass "a running session blocks release use, backup create and backup restore"
 # ------------------------------------------------------------------ 2: B
 "$GVXCTL" release use "$B" || fail "release use $B"
 "$GVXCTL" version | grep -q "release $B " || fail "gvxctl version does not name $B"
+fsl=$(wc -l <"$GVX_HOME/logs/fileservice.log" 2>/dev/null || echo 0)
 start_session
 wait_for 1800 "logon sheet ($B)" has_window "Logon Option Sheet" || fail "no logon sheet on $B (see $GVX_HOME/logs)"
 [ "$(cat "$GVX_HOME/run/misc/upgrade-test" 2>/dev/null)" = upgrade-test-B ] || fail "B's XWSScript did not run"
 napp=$(grep -c 'copied into loader' "$GVX_HOME/logs/install.log" 2>/dev/null)
 stop_session
 [ "$(cat "$stamp")" = "$B" ] || fail "fixval did not run for $B (fixval.stamp: $(cat "$stamp"))"
+tail -n +$((fsl + 1)) "$GVX_HOME/logs/fileservice.log" | grep -q "Can't find init script" &&
+    fail "fixval found no /tmp/init.root (logs/fileservice.log)"
 "$GVXCTL" sh -c 'tail -n 1 /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2' | grep -aq '#VCS/' || fail "px2.v2 has no trailer under $B"
+[ "$("$GVXCTL" sh -c 'cat /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2' | cksum)" = "$(cksum <"$GVX_HOME/releases/$B/variants/sds/opt/XSoft/SDS/scsx/bs5800/bin/px2.v2")" ] ||
+    fail "the guest's px2.v2 is not B's"
+# (the copy made under A is hidden, or fixval replaced it with a copy of B's)
 o=$("$G" meta "$GVX_HOME/data/sds/scsx/bs5800/bin/px2.v2")
-case $o in *"origin=$pxb "*) ;; *) fail "px2.v2's copy was not made from B's program (meta: $o)" ;; esac
+case $o in *"origin=$pxa "* | *"origin=$pxb "*) ;; *) fail "px2.v2's copy is neither A's nor B's (meta: $o)" ;; esac
 [ "${napp:-0}" -ge 1 ] || fail "the new version of $APP was not installed (install.log)"
 "$GVXCTL" sh -c "ls /opt/XSoft/GVX/newAppls" | grep -qx "$APP" && fail "$APP is still in newAppls"
 [ "$("$GVXCTL" sh -c "cat $F")" = "$(cat "$GVX_HOME/releases/$B/root$F")" ] || fail "B's $F is hidden by the copy made under $A"
