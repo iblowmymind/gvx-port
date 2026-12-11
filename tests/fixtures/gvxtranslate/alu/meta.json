@@ -1,0 +1,6 @@
+{
+ "elf": "@ELF@",
+ "entry": 65536,
+ "imports": {},
+ "needed": []
+}

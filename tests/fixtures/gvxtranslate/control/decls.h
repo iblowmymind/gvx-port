@@ -1,0 +1,11 @@
+uint32_t F_10000(CPU *C, uint32_t ep);
+uint32_t F_10080(CPU *C, uint32_t ep);
+uint32_t F_10100(CPU *C, uint32_t ep);
+uint32_t F_10180(CPU *C, uint32_t ep);
+uint32_t F_101c0(CPU *C, uint32_t ep);
+uint32_t F_10200(CPU *C, uint32_t ep);
+uint32_t F_10300(CPU *C, uint32_t ep);
+uint32_t F_10400(CPU *C, uint32_t ep);
+uint32_t F_10500(CPU *C, uint32_t ep);
+uint32_t F_10600(CPU *C, uint32_t ep);
+uint32_t F_10700(CPU *C, uint32_t ep);

@@ -52,6 +52,14 @@ printer engine (and GVDS print-service engine): **HP LaserJet III** (PCL5).
   SysV shm attached at guest addresses.
 * Signals: host handler marks pending; guest delivery at safe points with a synthesized
   Solaris siginfo/ucontext; return via setcontext.
+* The translator is `gvxtranslate` (translator/gvxtranslate.c, the translation proper in
+  translator/sparc2c.c): `c` (ELF to C), `program` (a native twin), `module`/`modules`
+  (the module cache), `ns`, `port`, `xnskernel`, `images`, `nsls`.  The build uses it, and
+  the release ships it in port-services/bin with the runtime's headers and objects
+  (port-services/{runtime,vfs,rtobj}) for the run-time fallback.  It replaced the Python
+  translator (sparc2c.py and the tools around it) after giving byte-identical C on the whole
+  corpus (every program, driver and NS module of both variants); its unit test compares a
+  set of assembled ELFs with golden output in tests/fixtures/gvxtranslate.
 
 ## Licensing (FLEXlm 2.x client inside gvx.initiator)
 
@@ -414,10 +422,11 @@ the sources use, in groups, and fails on an unlisted one.  Set by the user: `GVX
 `GVX_CWD`, `GVX_VCRED`, `GVX_FAKEROOT`, `GVX_LOG`, `GVX_XNSK_SOCKET`, `GVX_VPS`,
 `GVX_HOST_DISPLAY`, `GVX_PRINTER_DEV`, `GVX_PRINT_DROP`, `GVX_PRINT_ACTION`, `GVX_PRINTER`,
 `GVX_PAPER`, `GVX_SUPERVISED`.  Developer switches of the runtime: see
-"Runtime debugging aids".  The build's (`GVX_CC_LAUNCHER`, `GVX_CFLAGS`, `GVX_RTOBJ`, the mock
-install's `GVX_STANDALONE`, `GVX_XNS_DOMAIN`, `GVX_XNS_ORG`, `GVX_PRINTER_MODEL`) and the
-session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`, `GVX_HOME2`).  Kept until their feature goes: the
-Python printing tools (`GVX_PRINT_DIR`, `GVX_PRINT_KEEP_PCL`, `GVX_LP_KEEP`, `GVX_PSFONTS`).
+"Runtime debugging aids".  The build's (`GVX_CC_LAUNCHER`, `GVX_CFLAGS`, `GVX_RTOBJ`,
+gvxtranslate's `GVX_RUNTIME`, the mock install's `GVX_STANDALONE`, `GVX_XNS_DOMAIN`,
+`GVX_XNS_ORG`, `GVX_PRINTER_MODEL`) and the session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`,
+`GVX_HOME2`).  Kept until their feature goes: the Python printing tools (`GVX_PRINT_DIR`,
+`GVX_PRINT_KEEP_PCL`, `GVX_LP_KEEP`, `GVX_PSFONTS`).
 
 ## File Service with a Clearinghouse
 
