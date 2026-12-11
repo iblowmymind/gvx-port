@@ -136,8 +136,19 @@ TEST(layout_guest_of_host)
     CHECK_STREQ(g, "/tmp/x");
     REQUIRE(gvx_layout_guest_of_host(&F.L, "/proc/1", g, sizeof g) == 0);
     CHECK_STREQ(g, "/proc/1");
+    /* not a file of the guest's view: none, unless the install itself is in a host
+       directory the guest reaches (an install in /home is /home/... to the guest too) */
     snprintf(h, sizeof h, "%s/releases/r1/port-root/.gvx-native/opt", F.home);
-    CHECK_EQ(gvx_layout_guest_of_host(&F.L, h, g, sizeof g), -1);
+    int in_host = 0;
+    for (int i = 0; gvx_layout_host_prefixes[i]; i++) {
+        size_t l = strlen(gvx_layout_host_prefixes[i]);
+        if (!strncmp(F.home, gvx_layout_host_prefixes[i], l) && F.home[l] == '/') in_host = 1;
+    }
+    if (in_host) {
+        REQUIRE(gvx_layout_guest_of_host(&F.L, h, g, sizeof g) == 0);
+        CHECK_STREQ(g, h);
+    } else
+        CHECK_EQ(gvx_layout_guest_of_host(&F.L, h, g, sizeof g), -1);
     CHECK_EQ(gvx_layout_guest_of_host(&F.L, "/usr/lib", g, sizeof g), -1);
 }
 

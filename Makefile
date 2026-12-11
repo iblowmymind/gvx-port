@@ -134,14 +134,16 @@ $(OUT)/tests/vfs-fuzz: tests/vfs-fuzz/fuzz.c tests/unit/vfs_fixture.h $(LIBVFS)
 FUZZ_SHORT ?= 20000
 FUZZ_STEPS ?= 1000000
 fuzz: $(OUT)/tests/vfs-fuzz
-	$< --steps $(FUZZ_STEPS) --seed 11 --casefold off
-	$< --steps $(FUZZ_STEPS) --seed 12 --casefold on
+	@mkdir -p $(TEST_TMP)
+	TMPDIR=$(TEST_TMP) $< --steps $(FUZZ_STEPS) --seed 11 --casefold off
+	TMPDIR=$(TEST_TMP) $< --steps $(FUZZ_STEPS) --seed 12 --casefold on
 
 # the whole tree compared after every step (slow: FUZZ_EVERY_STEPS steps per case mode)
 FUZZ_EVERY_STEPS ?= 20000
 fuzz-every: $(OUT)/tests/vfs-fuzz
-	$< --steps $(FUZZ_EVERY_STEPS) --seed 21 --casefold off --every 1
-	$< --steps $(FUZZ_EVERY_STEPS) --seed 22 --casefold on --every 1
+	@mkdir -p $(TEST_TMP)
+	TMPDIR=$(TEST_TMP) $< --steps $(FUZZ_EVERY_STEPS) --seed 21 --casefold off --every 1
+	TMPDIR=$(TEST_TMP) $< --steps $(FUZZ_EVERY_STEPS) --seed 22 --casefold on --every 1
 
 $(OUT)/tests/test_nofile: tests/unit/test_nofile.c runtime/rt_nofile.h tests/unit/harness.h
 	@mkdir -p $(dir $@)
@@ -151,15 +153,20 @@ $(OUT)/tests/test_harness: tests/unit/test_harness.c tests/unit/harness.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $<
 
+# the tests' scratch directories: under $(OUT)/tmp, never the host's /tmp (a test that fails
+# may leave its directory there to be looked at; the next run starts afresh)
+TEST_TMP := $(abspath $(OUT))/tmp
+
 test: $(TESTS) $(OUT)/tests/vfs-fuzz $(GVSH)
-	@set -e; for t in $(TESTS); do echo "== $$t"; $$t; done; \
+	@rm -rf $(TEST_TMP); mkdir -p $(TEST_TMP)
+	@set -e; export TMPDIR=$(TEST_TMP); for t in $(TESTS); do echo "== $$t"; $$t; done; \
 	echo "== environment variables"; sh tests/check-env.sh; \
 	echo "== gvsh: vendored sources"; sh tests/gvsh/check-vendor.sh gvsh/vendor/dash gvsh/vendor/toybox; \
 	echo "== gvsh: redirections"; sh tests/gvsh/check-redirect.sh vfs/redirect.h $(GVSH_OBJS); \
 	echo "== vfs-fuzz ($(FUZZ_SHORT) steps per case mode)"; \
 	$(OUT)/tests/vfs-fuzz --steps $(FUZZ_SHORT) --seed 1 --casefold off; \
 	$(OUT)/tests/vfs-fuzz --steps $(FUZZ_SHORT) --seed 2 --casefold on; \
-	echo "== all unit tests passed"
+	rm -rf $(TEST_TMP); echo "== all unit tests passed"
 
 clean:
 	rm -rf $(OUT)
