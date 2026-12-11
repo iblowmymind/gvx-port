@@ -54,13 +54,15 @@ awk '/^#  Start GV$/ { print "echo upgrade-test-B > $XWS_TOPDIR/misc/upgrade-tes
     cat "$U/xws" >"$xws" || fail "cannot change XWSScript"
 # the program: the trailer's checksum field, same length
 px=$RB/variants/sds/opt/XSoft/SDS/scsx/bs5800/bin/px2.v2
-last=$(tail -n 1 "$px")
+# (the trailer: the printable text after the last "#VCS/" at the end of the file)
+trailer() { tail -c 256 "$1" | tr -c '[:print:]\n' '\n' | tail -n 1 | sed -n 's/.*\(#VCS\/.*\/\)$/\1/p'; }
+last=$(trailer "$px")
 case $last in "#VCS/"*/) ;; *) fail "px2.v2 has no version trailer" ;; esac
 new=$(printf '%s\n' "$last" | awk -F/ 'BEGIN { OFS = "/" } { d = substr($5, length($5)); $5 = substr($5, 1, length($5) - 1) ((d + 1) % 10); print }')
 [ "${#new}" -eq "${#last}" ] && [ "$new" != "$last" ] || fail "cannot change px2.v2's trailer"
 size=$(wc -c <"$px" | tr -d ' ')
 printf '%s' "$new" | dd of="$px" bs=1 seek=$((size - ${#last} - 1)) conv=notrunc 2>/dev/null
-[ "$(tail -n 1 "$px")" = "$new" ] || fail "px2.v2's trailer was not rewritten"
+[ "$(trailer "$px")" = "$new" ] || fail "px2.v2's trailer was not rewritten"
 # the application
 app=$RB/root/opt/XSoft/GVX/newAppls/$APP
 [ -f "$app" ] || fail "no application $APP in newAppls"
@@ -87,13 +89,13 @@ pass "release $B made"
 
 # ------------------------------------------------------------------ the user's changes under A
 F=/opt/XSoft/GVX/msfilters/w4w611t
+for f in /etc/system $F /etc/upgrade-test.user; do
+    [ ! -e "$GVX_HOME/data/root$f" ] || fail "$GVX_HOME/data/root$f exists (left by an earlier run?)"
+done
 before_f=$("$GVXCTL" sh -c "cat $F")
 "$GVXCTL" sh -c "echo '# changed by the user' >> /etc/system && echo '# changed by the user' >> $F && echo mine > /etc/upgrade-test.user" ||
     fail "cannot change files under release $A"
 "$GVXCTL" sh -c "tail -n 1 $F" | grep -qx '# changed by the user' || fail "the change of $F is not seen under $A"
-for f in /etc/system $F /etc/upgrade-test.user; do
-    [ ! -e "$GVX_HOME/data/root$f" ] || fail "$GVX_HOME/data/root$f exists (left by an earlier run?)"
-done
 cleanup_user() {
     rm -f "$GVX_HOME/data/root/etc/system" "$GVX_HOME/data/root$F" "$GVX_HOME/data/root/etc/upgrade-test.user"
 }
@@ -124,7 +126,7 @@ wait_for 1800 "logon sheet ($B)" has_window "Logon Option Sheet" || fail "no log
 napp=$(grep -c 'copied into loader' "$GVX_HOME/logs/install.log" 2>/dev/null)
 stop_session
 [ "$(cat "$stamp")" = "$B" ] || fail "fixval did not run for $B (fixval.stamp: $(cat "$stamp"))"
-"$GVXCTL" sh -c 'tail -n 1 /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2' | grep -q '^#VCS/' || fail "px2.v2 has no trailer under $B"
+"$GVXCTL" sh -c 'tail -n 1 /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2' | grep -aq '#VCS/' || fail "px2.v2 has no trailer under $B"
 o=$("$G" meta "$GVX_HOME/data/sds/scsx/bs5800/bin/px2.v2")
 case $o in *"origin=$pxb "*) ;; *) fail "px2.v2's copy was not made from B's program (meta: $o)" ;; esac
 [ "${napp:-0}" -ge 1 ] || fail "the new version of $APP was not installed (install.log)"
