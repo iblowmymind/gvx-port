@@ -5,6 +5,7 @@
  * carry bit is set and %o0 holds the (Solaris) errno.
  */
 #include "host.h"
+#include "rt_nofile.h"
 #include "rt.h"
 #include <net/if.h>
 #include <netinet/in.h>
@@ -682,6 +683,13 @@ void rt_apply_nofile(void)
     if (rl.rlim_max != RLIM_INFINITY && want > rl.rlim_max) want = rl.rlim_max;
     rl.rlim_cur = want;
     setrlimit(RLIMIT_NOFILE, &rl);
+}
+
+/* the runtime's own short-lived descriptors: outside the guest's limit (rt_nofile.h) */
+void rt_nofile_lift(int on)
+{
+    static int depth;
+    rt_nofile_lift_impl(&depth, on, rt_nofile_cur, RT_RESERVED_FD);
 }
 
 #define PATH(i) rt_path(A(i), pbuf##i, sizeof pbuf##i)

@@ -109,6 +109,7 @@ uint32_t rt_sigreturn_sentinel(CPU *C);
 #define SOL_NOFILE_CUR 256    /* initial soft limit; the guest may raise it to SOL_NOFILE_MAX */
 extern uint32_t rt_nofile_cur;
 void rt_apply_nofile(void);
+void rt_nofile_lift(int on);   /* runtime-internal descriptors: outside the guest's limit */
 #define SOL_NOFILE_MAX 1024
 
 /* file system path mapping */
