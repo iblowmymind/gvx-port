@@ -1031,9 +1031,10 @@ static void start_sds(struct vfs *v)
     setenv("BS5800_DEF_DOM", C.domain, 1);
     setenv("BS5800_DEF_ORG", C.organization, 1);
     setenv("GVX_LOG", P(lg2, sizeof lg2, L.logs, "fileservice.log"), 1);
-    /* the permission list's ./tmp/init.root: the installer's copy in the release's /tmp */
+    /* the permission list's ./tmp/init.root: the installer's copy in the SDS variant's /tmp
+       (the guest's /tmp is run/tmp, which hides it) */
     char src[VFS_PATH_MAX], dst[VFS_PATH_MAX];
-    snprintf(src, sizeof src, "%s/root/tmp/init.root", L.release);
+    snprintf(src, sizeof src, "%s/variants/sds/tmp/init.root", L.release);
     P(dst, sizeof dst, L.run, "tmp/init.root");
     if (file_exists_host(src) && !file_exists_host(dst)) {
         char cmd[3 * VFS_PATH_MAX];
