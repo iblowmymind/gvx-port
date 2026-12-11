@@ -62,6 +62,60 @@ TEST(errors)
     CHECK_EQ(load_text("sds = true\n", &c, err, sizeof err), -1);
 }
 
+TEST(new_keys)
+{
+    struct gvx_cfg c;
+    char err[256];
+    CHECK_EQ(load_text("[session]\nswitches = \"N\"\nkeyboard = \"LinuxPC101Keyboard.data\"\ntimezone = \"Europe/Berlin\"\n"
+                       "[display]\ngeometry = \"1024x768\"\n[xns]\nhost_id = \"0a1b2c\"\n"
+                       "[printing]\naction = \"save\"\npaper = \"a4\"\n"
+                       "[vfs]\nhost_paths = [\"/srv/a\", \"/srv/b # not a comment\"]   # a comment\ncasefold = \"off\"\n"
+                       "[nethub]\nserver = \"off\"\nlisten = \"0.0.0.0\"\n", &c, err, sizeof err), 0);
+    CHECK_STREQ(c.switches, "N");
+    CHECK_STREQ(c.keyboard, "LinuxPC101Keyboard.data");
+    CHECK_STREQ(c.timezone, "Europe/Berlin");
+    CHECK_STREQ(c.geometry, "1024x768");
+    CHECK_STREQ(c.host_id, "0a1b2c");
+    CHECK_STREQ(c.print_action, "save");
+    CHECK_STREQ(c.paper, "a4");
+    CHECK_EQ(c.nhost_paths, 2);
+    CHECK_STREQ(c.host_paths[0], "/srv/a");
+    CHECK_STREQ(c.host_paths[1], "/srv/b # not a comment");
+    CHECK_STREQ(c.casefold, "off");
+    CHECK_STREQ(c.nethub_server, "off");
+    CHECK_STREQ(c.nethub_listen, "0.0.0.0");
+    CHECK_EQ(load_text("[vfs]\nhost_paths = []\n", &c, err, sizeof err), 0);
+    CHECK_EQ(c.nhost_paths, 0);
+    /* what config show prints reads back the same */
+    struct gvx_cfg d;
+    CHECK_EQ(load_text("[xns]\ndomain = \"Quote \\\" and \\\\ back\"\n[vfs]\nhost_paths = [\"/x\"]\n", &c, err, sizeof err), 0);
+    CHECK_STREQ(c.domain, "Quote \" and \\ back");
+    FILE *f = fopen(path, "w");
+    gvx_cfg_print(&c, f);
+    fclose(f);
+    CHECK_EQ(gvx_cfg_load(&d, path, err, sizeof err), 0);
+    CHECK(!memcmp(&c, &d, sizeof c));
+}
+
+TEST(new_key_errors)
+{
+    struct gvx_cfg c;
+    char err[256];
+    CHECK_EQ(load_text("[xns]\nhost_id = \"xyz\"\n", &c, err, sizeof err), -1);
+    CHECK(strstr(err, "host_id") != NULL);
+    CHECK_EQ(load_text("[xns]\nhost_id = \"1000000\"\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[display]\ngeometry = \"big\"\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[display]\nmode = \"sun\"\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[session]\nswitches = \"N z\"\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[session]\nkeyboard = \"../x\"\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[printing]\naction = \"fax\"\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[vfs]\nhost_paths = [\"relative\"]\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[vfs]\nhost_paths = [\"/a\" \"/b\"]\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[vfs]\nhost_paths = \"/a\"\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[nethub]\nport = 70000\n", &c, err, sizeof err), -1);
+    CHECK_EQ(load_text("[xns]\ndomain = \"a\" junk\n", &c, err, sizeof err), -1);
+}
+
 int main(void)
 {
     const char *t = getenv("TMPDIR");
@@ -69,6 +123,8 @@ int main(void)
     RUN(defaults);
     RUN(values);
     RUN(errors);
+    RUN(new_keys);
+    RUN(new_key_errors);
     unlink(path);
     return harness_done();
 }

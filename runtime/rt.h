@@ -12,7 +12,6 @@ enum { TR_CALLS = 1, TR_SYSCALLS = 2, TR_SIGNALS = 4, TR_MMAP = 8, TR_THUNKS = 1
 extern unsigned rt_trace;
 extern CPU rt_cpu;
 extern uint32_t rt_brk_start, rt_brk_cur, rt_brk_mapped, rt_entry_pc;
-extern const char *rt_guest_execname;
 extern const char *rt_progname;
 
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

@@ -747,13 +747,7 @@ static char ether_dir[256], ether_me[300];
    directory segment, every frame goes over one TCP connection to a NetHub, which relays it
    to the other machines attached there.  On the wire each frame is a 2-byte big-endian
    length followed by the raw Ethernet frame {dst[6] src[6] type[2] payload}.
-   Configured in xnskernel.cfg in the install directory (the parent of the install root;
-   $GVX_XNSK_CONFIG names another file):
-       network_backend = nethub        (pcap, nethub or local; default: pcap)
-       [NetHub]
-       host = localhost
-       port = 3333
-       max_frame = 1024                (the largest frame sent; 64 to 1514)
+   Configured by the arguments -b nethub -H HOST -P PORT -M MAX_FRAME (see net_option).
    A hub that is not there (yet, or any more) is tried again every few seconds.  Frames
    longer than max_frame are not sent (and logged): the default, 1024, is the size Dodo's
    hub is compatible with; hubs that forward full Ethernet frames take max_frame = 1514. */
@@ -768,9 +762,7 @@ static time_t nethub_next_try;
    (libpcap; Npcap is the same interface), loaded at run time so that neither building nor
    running needs it.  le keeps its own station address, so the interface is opened
    promiscuous; only XNS frames (Ethernet type 0x0600) are captured.
-       network_backend = pcap
-       [Pcap]
-       interface = en0                 (default: the first interface that is up, not loopback)
+       -b pcap -i en0                  (default: the first interface that is up, not loopback)
    Capturing needs the right to open the interface (root, CAP_NET_RAW, or access to
    /dev/bpf*); without it, or without the library, xnskernel does not start. */
 static int raw_on = 1;
@@ -838,61 +830,41 @@ static int raw_start(void)
     return 1;
 }
 
-static char *cfg_trim(char *s)
+/* the network settings, from the command line (gvxctl passes config/gvx-port.toml's):
+       -b pcap|nethub|local    the backend (default pcap)
+       -i INTERFACE            pcap: the host interface
+       -H HOST -P PORT         nethub: the hub
+       -M BYTES                nethub: the largest frame sent (64 to 1514)
+       -x HEX                  the XNS host number (default: saved in the install)
+   Returns 0, or -1 after logging the bad argument. */
+static char host_id[8];   /* -x: the XNS host number, overriding the saved one */
+static int net_option(const char *o, const char *v)
 {
-    while (*s == ' ' || *s == '\t') s++;
-    char *e = s + strlen(s);
-    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n')) *--e = 0;
-    return s;
-}
-/* the XNS settings: $GVX_XNSK_CONFIG (gvxctl names the install's file) */
-static void cfg_path(char *out, size_t n)
-{
-    const char *e = getenv("GVX_XNSK_CONFIG");
-    snprintf(out, n, "%s", e && *e ? e : "");
-}
-static void cfg_load(void)
-{
-    char path[1100], line[512], sect[64] = "";
-    cfg_path(path, sizeof path);
-    FILE *f = *path ? fopen(path, "r") : NULL;
-    if (!f) return;
-    while (fgets(line, sizeof line, f)) {
-        char *s = cfg_trim(line);
-        if (!*s || *s == '#' || *s == ';') continue;
-        if (*s == '[') {
-            char *e = strchr(s, ']');
-            if (e) *e = 0;
-            snprintf(sect, sizeof sect, "%s", cfg_trim(s + 1));
-            continue;
-        }
-        char *eq = strchr(s, '=');
-        if (!eq) continue;
-        *eq = 0;
-        char *k = cfg_trim(s), *v = cfg_trim(eq + 1);
-        size_t vl = strlen(v);
-        if (vl >= 2 && (*v == '"' || *v == '\'') && v[vl - 1] == *v) { v[vl - 1] = 0; v++; }
-        if (!*sect && !strcasecmp(k, "network_backend")) {
-            if (!strcasecmp(v, "nethub")) nethub_on = 1, raw_on = 0;
-            else if (!strcasecmp(v, "local")) nethub_on = raw_on = 0;
-            else if (!strcasecmp(v, "pcap") || !*v) nethub_on = 0, raw_on = 1;
-            else rt_log("xnsk: %s: unknown network_backend \"%s\" (pcap, nethub or local)", path, v);
-        } else if (!strcasecmp(sect, "Pcap") && !strcasecmp(k, "interface")) {
-            snprintf(raw_if, sizeof raw_if, "%s", v);
-        } else if (!strcasecmp(sect, "NetHub") && !strcasecmp(k, "host")) {
-            if (*v) snprintf(nethub_host, sizeof nethub_host, "%s", v);
-        } else if (!strcasecmp(sect, "NetHub") && !strcasecmp(k, "port")) {
-            int pn = atoi(v);
-            if (pn > 0 && pn < 65536) nethub_port = pn;
-            else rt_log("xnsk: %s: bad NetHub port \"%s\"", path, v);
-        } else if (!strcasecmp(sect, "NetHub") && !strcasecmp(k, "max_frame")) {
-            int mf = atoi(v);
-            if (mf >= 64 && mf <= 1514) nethub_max_frame = mf;
-            else rt_log("xnsk: %s: bad NetHub max_frame \"%s\" (64 to 1514)", path, v);
-        }
-    }
-    fclose(f);
-    rt_log("xnsk: %s: network backend %s", path, nethub_on ? "nethub" : raw_on ? "pcap" : "local");
+    if (!strcmp(o, "-b")) {
+        if (!strcmp(v, "nethub")) nethub_on = 1, raw_on = 0;
+        else if (!strcmp(v, "local")) nethub_on = raw_on = 0;
+        else if (!strcmp(v, "pcap")) nethub_on = 0, raw_on = 1;
+        else { rt_log("xnsk: unknown network backend \"%s\" (pcap, nethub or local)", v); return -1; }
+    } else if (!strcmp(o, "-i")) {
+        snprintf(raw_if, sizeof raw_if, "%s", v);
+    } else if (!strcmp(o, "-H")) {
+        if (*v) snprintf(nethub_host, sizeof nethub_host, "%s", v);
+    } else if (!strcmp(o, "-P")) {
+        int pn = atoi(v);
+        if (pn <= 0 || pn >= 65536) { rt_log("xnsk: bad NetHub port \"%s\"", v); return -1; }
+        nethub_port = pn;
+    } else if (!strcmp(o, "-M")) {
+        int mf = atoi(v);
+        if (mf < 64 || mf > 1514) { rt_log("xnsk: bad NetHub max_frame \"%s\" (64 to 1514)", v); return -1; }
+        nethub_max_frame = mf;
+    } else if (!strcmp(o, "-x")) {
+        char *e;
+        unsigned long h = strtoul(v, &e, 16);
+        if (!*v || *e || !h || h > 0xffffff) { rt_log("xnsk: bad XNS host number \"%s\" (1 to 6 hex digits)", v); return -1; }
+        snprintf(host_id, sizeof host_id, "%s", v);
+    } else
+        return -1;
+    return 0;
 }
 static void nethub_drop(const char *why)
 {
@@ -974,11 +946,11 @@ static void nethub_tx(const uint8_t *f, size_t n)
 
 static void ether_open(void)
 {
-    cfg_load();
+    rt_log("xnsk: network backend %s", nethub_on ? "nethub" : raw_on ? "pcap" : "local");
     if (nethub_on) { nethub_connect(); return; }   /* the hub is the whole segment */
     if (raw_on) {
         if (!raw_start()) {
-            rt_log("xnsk: the pcap network backend cannot start (see network_backend in xnskernel.cfg)");
+            rt_log("xnsk: the pcap network backend cannot start (see [network] in config/gvx-port.toml)");
             _exit(1);
         }
         rt_log("xnsk: le attached to Ethernet %s as %02x%02x%02x%02x%02x%02x", raw_if,
@@ -1247,11 +1219,10 @@ static void le_install(void)
     /* A locally administered MAC address: the workstation's XNS host number, which the
        Clearinghouse records, so it must not change.  It is kept in the install
        (/opt/XSoft/Comm/hostid.<uid>), made the first time from the host id and the user
-       (every user's GlobalView is a host of its own on the segment); GVX_XNS_HOSTID
+       (every user's GlobalView is a host of its own on the segment); -x HEX
        overrides it.  In a session it is data/port-services/xns-hostid. */
     uint32_t h = (uint32_t)gethostid() ^ ((uint32_t)getuid() * 2654435761u);
-    const char *mx = getenv("GVX_XNS_HOSTID");
-    if (mx && *mx) h = (uint32_t)strtoul(mx, NULL, 16);
+    if (*host_id) h = (uint32_t)strtoul(host_id, NULL, 16);
     else {
         char hp[1024], line[64];
         const char *path = NULL;
@@ -1284,6 +1255,11 @@ void rt_native_main(CPU *C, int argc, char **argv)
         if (!strcmp(argv[i], "-d") && i + 1 < argc) drvdir = argv[++i];
         else if (!strcmp(argv[i], "-a") && i + 1 < argc) apfile = argv[++i];
         else if (!strcmp(argv[i], "-f")) fg = 1;
+        else if (i + 1 < argc && net_option(argv[i], argv[i + 1]) == 0) i++;
+        else {
+            fprintf(stderr, "xnskernel: bad argument %s\n", argv[i]);
+            _exit(2);
+        }
     }
     signal(SIGPIPE, SIG_IGN);
     kern_init();

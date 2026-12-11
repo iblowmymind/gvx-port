@@ -57,6 +57,27 @@ TEST(read_release_file)
     CHECK_STREQ(out, "yes\n");
 }
 
+TEST(cp_release_files)
+{
+    /* GNU cp compares the source's stat (statx) with fstat of what it opened: the
+       device and inode must be the same (else "replaced while being copied") */
+    char out[4096];
+    CHECK_EQ(sh("cp -r /opt/XSoft/etc /tmp/cp-test 2>&1 && cat /tmp/cp-test/conf && cp /opt/XSoft/etc/conf /tmp/cp-test/c2 2>&1 && cat /tmp/cp-test/c2",
+                out, sizeof out), 0);
+    CHECK_STREQ(out, "conf\nconf\n");
+}
+
+TEST(rm_r_release_dir)
+{
+    /* GNU rm -r walks with directory descriptors (fts): entries that come from the
+       release are removed (whiteouts), and the directory goes */
+    char out[4096];
+    CHECK_EQ(sh("cp -r /opt/XSoft/etc /opt/XSoft/etc2 && rm -r /opt/XSoft/etc 2>&1; ls /opt/XSoft", out, sizeof out), 0);
+    CHECK(!strstr(out, "rm:") && !strstr(out, "\netc\n") && strstr(out, "etc2\n"));
+    CHECK_EQ(sh("rm -r /opt/XSoft/etc2 2>&1; ls /opt/XSoft", out, sizeof out), 0);
+    CHECK(!strstr(out, "rm:") && !strstr(out, "etc"));
+}
+
 TEST(tmp_is_the_sessions)
 {
     char out[4096], hp[256];
@@ -134,10 +155,12 @@ int main(void)
     if (!realpath(BRIDGE_SO, bridge)) { perror(BRIDGE_SO); return 2; }
     lf_init(&F, 1);
     RUN(read_release_file);
+    RUN(cp_release_files);
     RUN(tmp_is_the_sessions);
     RUN(cwd_and_listing);
     RUN(changes_go_to_data);
     RUN(exec_dispatch);
+    RUN(rm_r_release_dir);
     lf_cleanup(&F);
     return harness_done();
 }

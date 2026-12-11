@@ -112,13 +112,10 @@ static size_t elf_extent(const uint8_t *d, size_t avail)
 
 /* The native code of modules: <key>.so in the release's cache (native-cache/modules),
    then in the install's own (data/port-services/native-cache/modules), where the modules
-   translated on first use go.  Without a session: $GVX_MODCACHE, or
-   /opt/XSoft/GVX/native. */
+   translated on first use go.  Without a session: /opt/XSoft/GVX/native. */
 static const char *module_dir(int local)
 {
     static char b[2][4096];
-    const char *d = getenv("GVX_MODCACHE");
-    if (d && *d) return d;
     if (!rt_layout) return "/opt/XSoft/GVX/native";
     if (!b[local][0]) {
         if (local) gvx_layout_path(rt_layout, rt_layout->data, "port-services/native-cache/modules", b[1], sizeof b[1]);
@@ -303,13 +300,13 @@ gfn rt_dyn_lookup(uint32_t pc)
 /* translate a module that is not in the cache yet (ahead-of-time translation, done once) */
 static int translate_module(const char *elfpath, long off, size_t size, const char *key)
 {
-    const char *tool = getenv("GVX_MODPORT");
+    /* the release's translator: python3 port-services/tools/modport.py one ... */
     static char tb[4096];
-    if ((!tool || !*tool) && rt_layout) tool = gvx_layout_path(rt_layout, rt_layout->release, "port-services/bin/modport", tb, sizeof tb);
-    if (!tool || !*tool) tool = "/opt/XSoft/GVX/native/modport";
+    if (!rt_layout) { rt_log("module %s: not translated (no session)", key); return -1; }
+    const char *tool = gvx_layout_path(rt_layout, rt_layout->release, "port-services/tools/modport.py", tb, sizeof tb);
     const char *strict = getenv("GVX_CACHE_STRICT");
     if (strict && *strict == '1') { rt_log("module %s: not in the native cache and GVX_CACHE_STRICT=1", key); return -1; }
-    if (access(tool, X_OK)) { rt_log("module %s: not translated and no translator at %s", key, tool); return -1; }
+    if (access(tool, R_OK)) { rt_log("module %s: not translated and no translator at %s", key, tool); return -1; }
     char out[4200];
     snprintf(out, sizeof out, "%s/%s.so", module_dir(1), key);
     {   /* the cache directory */
@@ -328,9 +325,8 @@ static int translate_module(const char *elfpath, long off, size_t size, const ch
         int nul = open("/dev/null", O_RDWR);
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); }
         if (rt_logf) dup2(fileno(rt_logf), 2);   /* translator diagnostics go to the runtime log */
-        extern char **environ;
-        char *const argv[] = {(char *)tool, (char *)elfpath, o, s, out, NULL};
-        execve(tool, argv, environ);
+        char *const argv[] = {"python3", "-B", (char *)tool, "one", (char *)elfpath, o, s, out, NULL};
+        execvp("python3", argv);
         _exit(127);
     }
     int st = 0;

@@ -221,7 +221,7 @@ fi
 # the port's own programs (make rebuilds what changed)
 cp "$BUILD/tools/test.o" "$STAGE/port-services/bin/xist-timestamp"
 make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null
-cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$STAGE/port-services/bin/"
+cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvxapplets" "$STAGE/port-services/bin/"
 cp "$BUILD/make/lib/gvxbridge.so" "$STAGE/port-services/lib/"
 [ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
     $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
@@ -324,12 +324,11 @@ else
         "$REPO/tools/hostcc.py" "$PS/tools/"
     cp -R "$REPO/translator" "$REPO/runtime" "$REPO/vfs" "$PS/"
     find "$PS" -name __pycache__ -type d -prune -exec rm -rf {} +
-    printf '#!/bin/sh\nexec python3 "$(dirname "$0")/../tools/gvx-lp.py" "$@"\n' > "$PS/bin/lp"
-    for c in lpstat cancel; do   # the host's CUPS commands when there are any
-        printf '#!/bin/sh\nfor p in /usr/bin/%s /usr/local/bin/%s /opt/homebrew/bin/%s; do [ -x "$p" ] && exec "$p" "$@"; done\nexit 0\n' $c $c $c > "$PS/bin/$c"
+    # the Solaris commands the port answers (gvxapplets), under their guest names
+    for c in usr/sbin/swap usr/sbin/psrinfo usr/sbin/autopush usr/bin/lp usr/bin/lpstat usr/bin/cancel \
+             opt/XSoft/port/bin/ipcs; do
+        mkdir -p "$REL/port-root/$(dirname "$c")"; cp "$PS/bin/gvxapplets" "$REL/port-root/$c"
     done
-    printf '#!/bin/sh\n# translate one SPARC relocatable (file offset size out.so) into native code\nexec python3 "$(dirname "$0")/../tools/modport.py" one "$@"\n' > "$PS/bin/modport"
-    chmod 755 "$PS/bin/lp" "$PS/bin/lpstat" "$PS/bin/cancel" "$PS/bin/modport"
     # what the guest sees (owners, modes with the setuid bits, classes, the twins) is in the
     # attributes and the indexes; the files on disk belong to whoever installs them
     for v in nosds sds; do

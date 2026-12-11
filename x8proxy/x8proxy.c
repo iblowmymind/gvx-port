@@ -1123,6 +1123,7 @@ static void handle_server_packet(conn_t *c, uint8_t *r, size_t len)
 }
 
 /* ------------------------------------------------------------------ setup */
+static unsigned geom_w, geom_h;   /* -geometry WxH: the screen size presented (at most the real one) */
 static void rewrite_setup(conn_t *c, uint8_t *s, size_t len)
 {
     if (s[0] != 1) { bput(&c->cout, s, len); return; }
@@ -1184,6 +1185,11 @@ static void rewrite_setup(conn_t *c, uint8_t *s, size_t len)
     w32(c, ns + 8, 0);     /* white pixel */
     w32(c, ns + 12, 1);    /* black pixel */
     w16(c, ns + 28, 1); w16(c, ns + 30, 1);   /* min/max installed maps */
+    if (geom_w && geom_h) {   /* -geometry: a smaller screen (the millimetres in proportion) */
+        uint16_t w0 = r16(c, ns + 20), h0 = r16(c, ns + 22);
+        if (geom_w < w0 && w0) { w16(c, ns + 24, (uint16_t)(r16(c, ns + 24) * geom_w / w0)); w16(c, ns + 20, (uint16_t)geom_w); }
+        if (geom_h < h0 && h0) { w16(c, ns + 26, (uint16_t)(r16(c, ns + 26) * geom_h / h0)); w16(c, ns + 22, (uint16_t)geom_h); }
+    }
     ns[38] = 8;            /* root depth */
     ns[39] = 2;            /* depths: 1 (no visuals), 8 (PseudoColor) */
     bput(&o, ns, 40);
@@ -1392,7 +1398,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-n") && i + 1 < argc) num = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-v")) verbose = 1;
         else if (!strcmp(argv[i], "-idle") && i + 1 < argc) idle_exit = atoi(argv[++i]);
-        else die("usage: x8proxy [-display host:N] [-n N] [-idle SECONDS] [-v]");
+        else if (!strcmp(argv[i], "-geometry") && i + 1 < argc && sscanf(argv[i + 1], "%ux%u", &geom_w, &geom_h) == 2) i++;
+        else die("usage: x8proxy [-display host:N] [-n N] [-idle SECONDS] [-geometry WxH] [-v]");
     }
     if (!upstream) die("no DISPLAY");
     init_quartz_compat();

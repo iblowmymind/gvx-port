@@ -31,6 +31,37 @@ TEST(layout_session_roundtrip)
     CHECK(gvx_layout_init(&L3, "/x", "a/b", 1, NULL) < 0);
 }
 
+TEST(layout_session_vfs_settings)
+{
+    /* [vfs] casefold and host_paths travel in GVX_SESSION */
+    struct gvx_layout L, L2;
+    CHECK_EQ(gvx_layout_init(&L, F.home, "r1", 0, "/nonexistent-home"), 0);
+    L.casefold = VFS_CASEFOLD_OFF;
+    int n0 = L.nmounts;
+    CHECK_EQ(gvx_layout_add_host(&L, "/srv/shared"), 0);
+    CHECK_EQ(gvx_layout_add_host(&L, "/nonexistent-home/sub"), 0);   /* covered: nothing added */
+    CHECK_EQ(gvx_layout_add_host(&L, "relative"), -1);
+    CHECK_EQ(L.nmounts, n0 + 1);
+    char s[1200];
+    gvx_layout_session(&L, s, sizeof s);
+    CHECK_STREQ(s, "r1:nosds/off:/nonexistent-home\n/srv/shared");
+    setenv("GVX_HOME", F.home, 1);
+    setenv("GVX_SESSION", s, 1);
+    CHECK_EQ(gvx_layout_from_env(&L2), 1);
+    CHECK_EQ(L2.casefold, VFS_CASEFOLD_OFF);
+    CHECK_EQ(L2.nmounts, L.nmounts);
+    CHECK_STREQ(L2.mounts[L2.nmounts - 1].guest, "/srv/shared");
+    CHECK_EQ(L2.mounts[L2.nmounts - 1].kind, VFS_HOST);
+    CHECK_STREQ(L2.host_home, "/nonexistent-home");
+    setenv("GVX_SESSION", "r1:sds/maybe:/x", 1);
+    CHECK_EQ(gvx_layout_from_env(&L2), -1);
+    setenv("GVX_SESSION", "r1:sds/on:/x", 1);
+    CHECK_EQ(gvx_layout_from_env(&L2), 1);
+    CHECK_EQ(L2.casefold, VFS_CASEFOLD_ON);
+    unsetenv("GVX_SESSION");
+    unsetenv("GVX_HOME");
+}
+
 TEST(layout_mounts)
 {
     struct vfs *v = gvx_layout_vfs(&F.L, 1000, 1000);
@@ -298,6 +329,7 @@ int main(void)
 {
     lf_init(&F, 1);
     RUN(layout_session_roundtrip);
+    RUN(layout_session_vfs_settings);
     RUN(layout_mounts);
     RUN(layout_guest_of_host);
     V = gvx_layout_vfs(&F.L, 1000, 1000);

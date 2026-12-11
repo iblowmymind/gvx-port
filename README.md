@@ -97,28 +97,31 @@ Log on with a local workstation account, open the Network Initialization Utility
 
 ### Networking
 
-`xnskernel` connects GlobalView's XNS stack to one of three networks, chosen in `xnskernel.cfg` under your GlobalView installation directory (`~/GlobalView` by default). The installer writes this file with the defaults and an upgrade keeps yours:
+`xnskernel` connects GlobalView's XNS stack to one of three networks, chosen in `config/gvx-port.toml` under your GlobalView installation directory (`~/GlobalView` by default). The installer writes this file with the defaults and comments and an upgrade keeps yours; `gvxctl config check` tests a change and `gvxctl config show` prints every setting in effect:
 
 - `pcap` (the default): raw Ethernet on a host interface through libpcap (Npcap is the same interface). XNS frames (Ethernet type 0x0600) are captured from and sent on the interface, so GlobalView talks to real XNS machines and to other GVX instances on the same Ethernet.
 - `nethub`: a [NetHub](https://github.com/devhawala/dodo) virtual Ethernet over TCP.
 - `local`: a directory-backed network between GVX instances on the same machine.
 
-```
-network_backend = pcap      ; or nethub, or local
+```toml
+[network]
+backend = "pcap"            # or "nethub", or "local"
 
-[XNSup]
-domain = Home               ; the default Clearinghouse domain
-organization = Xerox        ; and organization
+[xns]
+domain = "Home"             # the default Clearinghouse domain
+organization = "Xerox"      # and organization
 
-[Pcap]
-interface = en0             ; default: the first interface that is up and not loopback
+[pcap]
+interface = "en0"           # default: the first interface that is up and not loopback
 
-[NetHub]
-host = localhost
+[nethub]
+host = "localhost"
 port = 3333
 ```
 
-The `pcap` backend needs read/write access to `/dev/bpf*` on macOS (for example Wireshark's ChmodBPF) or `CAP_NET_RAW` or root and libpcap installed on Linux. The interface is opened promiscuous so pcap might not work on Wi-Fi. If the backend cannot start, `startgvx` stops with the error. `GVX_STANDALONE=yes` environment variable runs without XNS networking.
+The `pcap` backend needs read/write access to `/dev/bpf*` on macOS (for example Wireshark's ChmodBPF) or `CAP_NET_RAW` or root and libpcap installed on Linux. The interface is opened promiscuous so pcap might not work on Wi-Fi. If the backend cannot start, `startgvx` stops with the error. `standalone = true` under `[session]` runs without XNS networking.
+
+The same file holds the other settings: `[session]` (SDS, default boot switches, keyboard, time zone), `[display]` (display, x8proxy, window size), `[printing]` (what happens to a printed page), `[vfs]` (host directories GlobalView may see besides your home directory) and `[debug]`.
 
 ### Printing
 

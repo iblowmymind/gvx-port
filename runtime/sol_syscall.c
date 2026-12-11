@@ -49,7 +49,6 @@ uint32_t sol_sigaction(CPU *C, int s, uint32_t act, uint32_t oact);
 uint32_t sol_sigaltstack(CPU *C, uint32_t ss, uint32_t oss);
 uint32_t sol_sigpending_set(uint32_t set);
 uint32_t sol_sigsuspend(CPU *C, uint32_t maskp, uint32_t *redirect);
-const char *rt_guest_execname;
 
 /* Drain ordinary shared-memory stores before an inter-process signal.  A compiler
    fence/dmb orders only memory instructions; PCR's store-then-kill handshake needs
@@ -2072,7 +2071,6 @@ void rt_host_init(int argc, char **argv)
     vcred_init();
     rt_fs_init();
     if (vc_on) rt_fs_set_creds(vc_euid, vc_egid);
-    rt_guest_execname = getenv("GVX_EXECNAME");
     (void)argc; (void)argv;
 }
 
