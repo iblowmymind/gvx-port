@@ -413,7 +413,7 @@ the sources use, in groups, and fails on an unlisted one.  Set by the user: `GVX
 `GVX_PAPER`, `GVX_SUPERVISED`.  Developer switches of the runtime: see
 "Runtime debugging aids".  The build's (`GVX_CC_LAUNCHER`, `GVX_CFLAGS`, `GVX_RTOBJ`, the mock
 install's `GVX_STANDALONE`, `GVX_XNS_DOMAIN`, `GVX_XNS_ORG`, `GVX_PRINTER_MODEL`) and the
-session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`).  Kept until their feature goes: the
+session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`, `GVX_HOME2`).  Kept until their feature goes: the
 Python printing tools (`GVX_PRINT_DIR`, `GVX_PRINT_KEEP_PCL`, `GVX_LP_KEEP`, `GVX_PSFONTS`).
 
 ## File Service with a Clearinghouse
@@ -454,8 +454,16 @@ holding up the others.  With `[nethub] server = "on"` gvxctl starts it (`-l list
 that hub as a client.  xnskernel (`xnskernel/nethub_frame.h`) pads frames to 60 bytes and
 does not send one longer than `max_frame` (1024 by default, the size the Dodo hub
 forwards); it logs such drops and the largest frame sent and received so far.
+Each install is a host of its own on the hub: the XNS host number made the first time
+(data/port-services/xns-hostid) mixes in the install's data directory, not only the host id
+and the user.  When the port is taken, gvxctl guesses whether a hub has it
+(`nethub/probe.h`: an empty frame; a hub keeps quiet or sends frames, anything that closes
+or answers with text is not a hub) and refuses to start otherwise.
 tests/unit/test_nethub.c runs the hub: fan-out without echo, bad lengths, split frames,
-clients leaving, the port taken, and the framing with max_frame 1024 and 1514.
+clients leaving, the port taken, the probe, and the framing with max_frame 1024 and 1514.
+tests/session/nethub.sh runs two installs (GVX_HOME2: the second, with sds = true, as a
+client through `gvxctl fileservice`); failed-start.sh puts a program that is not a hub on
+the port.
 
 ## Online help (Dec 5)
 The GVX Online Help button (a CUSP button: `EXECUTE UNIX '/online/online'`) runs the

@@ -1,8 +1,10 @@
 /* test_nethub.c - the hub (nethub/nethub.c): framing, fan-out without echo, frames of length
  * 0 and above 1514 discarded without losing the client, split frames, clients leaving; and
- * xnskernel's side (xnskernel/nethub_frame.h): frames above max_frame are not sent. */
+ * xnskernel's side (xnskernel/nethub_frame.h): frames above max_frame are not sent; and
+ * gvxctl's guess whether a taken port has a hub (nethub/probe.h). */
 #include "harness.h"
 #include "../../xnskernel/nethub_frame.h"
+#include "../../nethub/probe.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -159,6 +161,57 @@ TEST(port_taken)
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 3);
 }
 
+/* a listener on a free port that, for each of n connections, does what: 'b' sends a banner,
+   'c' closes, 'q' keeps quiet (reads and holds the connection until the peer closes) */
+static pid_t not_a_hub(char what, int n, int *lport)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in sa = {.sin_family = AF_INET};
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t sl = sizeof sa;
+    if (bind(s, (struct sockaddr *)&sa, sizeof sa) < 0 || listen(s, 4) < 0 ||
+        getsockname(s, (struct sockaddr *)&sa, &sl) < 0) { perror("listener"); exit(2); }
+    *lport = ntohs(sa.sin_port);
+    pid_t p = fork();
+    if (p == 0) {
+        for (int i = 0; i < n; i++) {
+            int c = accept(s, NULL, NULL);
+            if (c < 0) _exit(1);
+            if (what == 'b') { static const char b[] = "SSH-2.0-Test\r\n"; (void)!write(c, b, sizeof b - 1); }
+            if (what == 'q') { char x[64]; while (read(c, x, sizeof x) > 0) { } }
+            if (what == 'b') usleep(300000);
+            close(c);
+        }
+        _exit(0);
+    }
+    close(s);
+    return p;
+}
+
+TEST(probe)
+{
+    /* the hub, also while another client sends it frames */
+    CHECK_EQ(nethub_probe("127.0.0.1", port, 300), 1);
+    int a = client();
+    send_frame(a, 100, 3);
+    CHECK_EQ(nethub_probe("localhost", port, 300), 1);
+    close(a);
+    /* a program with a banner, one that closes, one that keeps quiet (taken for a hub:
+       there is no telling it apart) */
+    int lp, st;
+    pid_t p = not_a_hub('b', 1, &lp);
+    CHECK_EQ(nethub_probe("127.0.0.1", lp, 1000), 0);
+    waitpid(p, &st, 0);
+    p = not_a_hub('c', 1, &lp);
+    CHECK_EQ(nethub_probe("127.0.0.1", lp, 1000), 0);
+    waitpid(p, &st, 0);
+    p = not_a_hub('q', 1, &lp);
+    CHECK_EQ(nethub_probe("127.0.0.1", lp, 200), 1);
+    waitpid(p, &st, 0);
+    /* nothing there (the listener has gone) */
+    CHECK_EQ(nethub_probe("127.0.0.1", lp, 200), -1);
+}
+
 TEST(client_framing)
 {
     /* xnskernel: max_frame 1024 (the default) drops a 1025-byte frame; the bundled hub
@@ -191,6 +244,7 @@ int main(void)
     RUN(bad_lengths_discarded);
     RUN(split_frames_and_leaving);
     RUN(port_taken);
+    RUN(probe);
     RUN(client_framing);
     kill(hub, SIGTERM);
     int st;

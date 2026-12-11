@@ -33,6 +33,7 @@
 #include "layout.h"
 #include "pidreg.h"
 #include "vfs.h"
+#include "../nethub/probe.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -848,8 +849,13 @@ static void start_hub(void)
     }
     int rc = wait_child(pid, 3);
     if (rc == -1) { kill(pid, SIGTERM); wait_child(pid, 3); }
-    if (rc == 3) say("XNS: the NetHub port %d is taken (another install's hub): joining it as a client", C.nethub_port);
-    else say("XNS: the NetHub did not start (status %d, see logs/nethub.log); joining %s:%d as a client",
+    if (rc == 3) {
+        /* another install's hub, or a program that is not a hub (nethub/probe.h) */
+        if (nethub_probe(C.nethub_listen, C.nethub_port, 1000) == 0)
+            die("the NetHub port %s:%d is taken by a program that is not a NetHub ([nethub] port in config/gvx-port.toml)",
+                C.nethub_listen, C.nethub_port);
+        say("XNS: the NetHub port %d is taken (another install's hub): joining it as a client", C.nethub_port);
+    } else say("XNS: the NetHub did not start (status %d, see logs/nethub.log); joining %s:%d as a client",
              rc, C.nethub_host, C.nethub_port);
 }
 

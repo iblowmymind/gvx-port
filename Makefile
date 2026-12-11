@@ -27,7 +27,7 @@ PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gv
 
 # gvxctl: the session supervisor
 GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
-GVXCTL_HDR := gvxctl/gvxctl.h
+GVXCTL_HDR := gvxctl/gvxctl.h nethub/probe.h
 
 all: $(LIBVFS) $(PROGS)
 
@@ -78,7 +78,7 @@ $(OUT)/bin/nethub: nethub/nethub.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(WFLAGS) -o $@ $<
 
-$(OUT)/tests/test_nethub: tests/unit/test_nethub.c tests/unit/harness.h $(OUT)/bin/nethub
+$(OUT)/tests/test_nethub: tests/unit/test_nethub.c tests/unit/harness.h nethub/probe.h xnskernel/nethub_frame.h $(OUT)/bin/nethub
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DNETHUB_BIN='"$(OUT)/bin/nethub"' -o $@ $<
 

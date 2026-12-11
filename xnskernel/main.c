@@ -1166,7 +1166,8 @@ static void le_install(void)
     /* A locally administered MAC address: the workstation's XNS host number, which the
        Clearinghouse records, so it must not change.  It is kept in the install
        (/opt/XSoft/Comm/hostid.<uid>), made the first time from the host id and the user
-       (every user's GlobalView is a host of its own on the segment); -x HEX
+       (every user's GlobalView is a host of its own on the segment) and the install's data
+       directory (so is every install); -x HEX
        overrides it.  In a session it is data/port-services/xns-hostid. */
     uint32_t h = (uint32_t)gethostid() ^ ((uint32_t)getuid() * 2654435761u);
     if (*host_id) h = (uint32_t)strtoul(host_id, NULL, 16);
@@ -1181,7 +1182,15 @@ static void le_install(void)
             fclose(hf);
         }
         if (saved) h = saved;
-        else if (path && (hf = fopen(path, "w"))) {
+        else if (rt_layout) {
+            /* two installs of one user on one computer share the NetHub: the install's
+               data directory makes their numbers differ */
+            uint32_t f = 2166136261u;
+            for (const char *c = rt_layout->data; *c; c++) f = (f ^ (uint8_t)*c) * 16777619u;
+            h ^= f ^ (f >> 24);
+            if (!(h & 0xffffff)) h |= 1;
+        }
+        if (!saved && path && (hf = fopen(path, "w"))) {
             fprintf(hf, "%06x\n", h & 0xffffff);
             fclose(hf);
             rt_log("xnsk: XNS host number %06x saved in %s", h & 0xffffff, path);
