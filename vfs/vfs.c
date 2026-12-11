@@ -360,6 +360,7 @@ void vfs_free(struct vfs *v)
 
 void vfs_set_creds(struct vfs *v, uint32_t uid, uint32_t gid) { v->cuid = uid; v->cgid = gid; }
 int vfs_casefold_active(const struct vfs *v) { return v->cf != CF_OFF; }
+struct vfs_idx *vfs_index(const struct vfs *v) { return v->ix; }
 void vfs_set_trace(struct vfs *v, void (*fn)(const char *)) { v->trace = fn; }
 
 /* ------------------------------------------------------------------ directory states */
@@ -986,7 +987,7 @@ int vfs_open(struct vfs *v, const char *path, int oflags, mode_t mode)
     if ((oflags & O_NOFOLLOW) && e->exists && e->type == VFS_T_LINK && !excl) { errno = ELOOP; goto out; }
     if (e->exists && excl) { errno = EEXIST; goto out; }
     if (e->exists && e->type == VFS_T_DIR && wr) { errno = EISDIR; goto out; }
-    if (e->src == SRC_DEV || (!is_union(e->kind) && e->src != SRC_SYNTH && !w->parent.synth)) {
+    if (e->src == SRC_DEV || (!is_union(e->kind) && e->src != SRC_SYNTH && (e->mountroot || !w->parent.synth))) {
         fd = open(e->host, oflags | O_CLOEXEC, mode);
         tr(v, "open", e->guest, "host", e->host);
         goto out;
@@ -1027,7 +1028,7 @@ int vfs_mkfifo(struct vfs *v, const char *path, mode_t mode)
     int rc = -1;
     if (walk(v, path, 0, w, 0) < 0) goto out;
     if (w->e.exists) { errno = EEXIST; goto out; }
-    if (!is_union(w->e.kind) && !w->parent.synth) { rc = mkfifo(w->e.host, mode); goto out; }
+    if (!is_union(w->e.kind) && (w->e.mountroot || !w->parent.synth)) { rc = mkfifo(w->e.host, mode); goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
     char hp[PMAX];
     disk_new(v, w->parent.up, w->e.name, w->e.updisk, sizeof w->e.updisk);
@@ -1251,7 +1252,7 @@ int vfs_mkdir(struct vfs *v, const char *path, mode_t mode)
     if (walk(v, path, 0, w, 0) < 0) goto out;
     struct ent *e = &w->e;
     if (e->exists) { errno = EEXIST; goto out; }
-    if (!is_union(e->kind) && !w->parent.synth) { rc = mkdir(e->host, mode); goto out; }
+    if (!is_union(e->kind) && (e->mountroot || !w->parent.synth)) { rc = mkdir(e->host, mode); goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
     char hp[PMAX];
     disk_new(v, w->parent.up, e->name, e->updisk, sizeof e->updisk);
@@ -1470,7 +1471,7 @@ int vfs_symlink(struct vfs *v, const char *target, const char *path)
     int rc = -1;
     if (walk(v, path, 0, w, 0) < 0) goto out;
     if (w->e.exists) { errno = EEXIST; goto out; }
-    if (!is_union(w->e.kind) && !w->parent.synth) { rc = symlink(target, w->e.host); goto out; }
+    if (!is_union(w->e.kind) && (w->e.mountroot || !w->parent.synth)) { rc = symlink(target, w->e.host); goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
     char hp[PMAX];
     disk_new(v, w->parent.up, w->e.name, w->e.updisk, sizeof w->e.updisk);

@@ -18,6 +18,8 @@ struct vfs_idx_header {
 #define VFS_WH_PREFIX ".wh."
 #define VFS_ESC_PREFIX ".gvx~"
 #define VFS_OPAQUE ".wh..opq"
+/* the directory of native twins at the top of port-root (not in the guest's view) */
+#define VFS_NATIVE_DIR ".gvx-native"
 
 /* on-disk names (vfs_disk.c) */
 int vfs_name_reserved(const char *name);

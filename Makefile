@@ -15,12 +15,13 @@ CPPFLAGS += -Itests/unit -Ivfs -D_GNU_SOURCE
 UNAME_S := $(shell uname -s)
 
 # libgvxvfs: the guest's view of the file system (vfs/vfs.h)
-VFS_SRC := vfs/vfs.c vfs/vfs_index.c vfs/vfs_disk.c vfs/sha256.c
-VFS_HDR := vfs/vfs.h vfs/vfs_internal.h vfs/sha256.h
+VFS_SRC := vfs/vfs.c vfs/vfs_index.c vfs/vfs_disk.c vfs/sha256.c vfs/sha1.c vfs/layout.c vfs/exec.c vfs/pidreg.c
+VFS_HDR := vfs/vfs.h vfs/vfs_internal.h vfs/sha256.h vfs/layout.h vfs/exec.h vfs/pidreg.h
 VFS_OBJ := $(VFS_SRC:%.c=$(OUT)/%.o)
 LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 
-TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs
+TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
+         $(OUT)/tests/test_pidreg
 PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz
 
 all: $(LIBVFS) $(PROGS)
@@ -38,6 +39,14 @@ $(OUT)/bin/gvxidx: vfs/gvxidx.c $(LIBVFS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
 
 $(OUT)/tests/test_vfs: tests/unit/test_vfs.c tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
+
+$(OUT)/tests/test_exec: tests/unit/test_exec.c tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
+
+$(OUT)/tests/test_pidreg: tests/unit/test_pidreg.c tests/unit/harness.h $(LIBVFS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
 

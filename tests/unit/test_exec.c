@@ -1,0 +1,280 @@
+/* test_exec.c - the install layout and program execution for guests (vfs/layout.c,
+ * vfs/exec.c): mount table, session string, and the exec decision table of the plan's
+ * section 5 over fixture files. */
+#include "harness.h"
+#include "layout_fixture.h"
+#include "exec.h"
+
+static struct lfix F;
+
+TEST(layout_session_roundtrip)
+{
+    char s[600];
+    gvx_layout_session(&F.L, s, sizeof s);
+    CHECK_STREQ(s, "r1:sds:/nonexistent-home");
+    setenv("GVX_HOME", F.home, 1);
+    setenv("GVX_SESSION", s, 1);
+    struct gvx_layout L2;
+    CHECK_EQ(gvx_layout_from_env(&L2), 1);
+    CHECK_STREQ(L2.release, F.L.release);
+    CHECK_EQ(L2.sds, 1);
+    CHECK_STREQ(L2.host_home, "/nonexistent-home");
+    setenv("GVX_SESSION", "r1:bogus:/x", 1);
+    CHECK_EQ(gvx_layout_from_env(&L2), -1);
+    setenv("GVX_SESSION", "nocolon", 1);
+    CHECK_EQ(gvx_layout_from_env(&L2), -1);
+    unsetenv("GVX_SESSION");
+    CHECK_EQ(gvx_layout_from_env(&L2), 0);
+    unsetenv("GVX_HOME");
+    struct gvx_layout L3;
+    CHECK(gvx_layout_init(&L3, "relative", "r1", 1, NULL) < 0);
+    CHECK(gvx_layout_init(&L3, "/x", "a/b", 1, NULL) < 0);
+}
+
+TEST(layout_mounts)
+{
+    struct vfs *v = gvx_layout_vfs(&F.L, 1000, 1000);
+    REQUIRE(v);
+    struct vfs_res r;
+    char want[1200];
+    /* /tmp and /var/tmp: run/tmp */
+    REQUIRE(fx_put(v, "/tmp/a", "x", O_TRUNC) == 0);
+    CHECK_STREQ(fx_cat(v, "/var/tmp/a"), "x");
+    REQUIRE(vfs_resolve(v, "/tmp/a", 0, &r) == 0);
+    snprintf(want, sizeof want, "%s/run/tmp/a", F.home);
+    CHECK_STREQ(r.host, want);
+    /* the NS volume: data/ns, plain */
+    REQUIRE(vfs_mkdir(v, "/opt/XSoft/GVX/system/ns/X.D", 0755) == 0);
+    snprintf(want, sizeof want, "%s/data/ns/X.D", F.home);
+    struct stat st;
+    CHECK(stat(want, &st) == 0 && S_ISDIR(st.st_mode));
+    /* misc: volatile, in run */
+    REQUIRE(fx_put(v, "/opt/XSoft/GVX/misc/XWSStatus", "up", O_TRUNC) == 0);
+    snprintf(want, sizeof want, "%s/run/misc/XWSStatus", F.home);
+    CHECK(stat(want, &st) == 0);
+    /* logs */
+    REQUIRE(fx_put(v, "/opt/XSoft/logs/pcr.log", "log", O_TRUNC) == 0);
+    snprintf(want, sizeof want, "%s/logs/pcr.log", F.home);
+    CHECK(stat(want, &st) == 0);
+    /* /opt/XSoft/SDS through the guest symlink /scsx: data/sds */
+    REQUIRE(fx_put(v, "/scsx/new", "n", O_TRUNC) == 0);
+    snprintf(want, sizeof want, "%s/data/sds/scsx/new", F.home);
+    CHECK(stat(want, &st) == 0);
+    /* anything else written lands in data/root */
+    REQUIRE(fx_put(v, "/opt/XSoft/etc/conf", "changed", O_TRUNC) == 0);
+    snprintf(want, sizeof want, "%s/data/root/opt/XSoft/etc/conf", F.home);
+    CHECK(stat(want, &st) == 0);
+    /* the license file */
+    REQUIRE(fx_put(v, "/opt/XSoft/License/license.dat", "lic", O_TRUNC) == 0);
+    snprintf(want, sizeof want, "%s/data/license.dat", F.home);
+    CHECK(stat(want, &st) == 0);
+    /* host passthrough */
+    REQUIRE(vfs_resolve(v, "/proc/self", VFS_NOFOLLOW, &r) == 0);
+    CHECK_EQ(r.kind, VFS_HOST);
+    vfs_free(v);
+}
+
+static struct vfs *V;
+
+TEST(exec_twin_from_release)
+{
+    struct gvx_exec x;
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/prog", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_EQ(x.via, GVX_VIA_LOWER);
+    CHECK(strstr(x.path, "/releases/r1/port-root/.gvx-native/opt/XSoft/bin/prog") != NULL);
+    CHECK_EQ(x.bridge, 0);
+    /* through a guest symlink */
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/srv", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK(strstr(x.path, ".gvx-native/opt/XSoft/SDS/scsx/bin/srv") != NULL);
+    CHECK_STREQ(x.guest, "/opt/XSoft/SDS/scsx/bin/srv");
+}
+
+TEST(exec_stamped_copy_up)
+{
+    /* fixval's stamp: a write to the release file makes a copy-up that remembers it */
+    int fd = vfs_open(V, "/scsx/bin/srv", O_WRONLY | O_APPEND, 0);
+    REQUIRE(fd >= 0);
+    CHECK(write(fd, "#VCS/01/srv/", 12) == 12);
+    close(fd);
+    struct vfs_res r;
+    REQUIRE(vfs_resolve(V, "/scsx/bin/srv", 0, &r) == 0);
+    CHECK(r.from_upper);
+    struct gvx_exec x;
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/srv", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_EQ(x.via, GVX_VIA_LOWER);
+    /* moved elsewhere (Start Services renames its programs): the origin names the twin */
+    REQUIRE(vfs_rename(V, "/scsx/bin/srv", "/scsx/bin/_srv") == 0);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/_srv", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_EQ(x.via, GVX_VIA_ORIGIN);
+    CHECK(strstr(x.path, ".gvx-native/opt/XSoft/SDS/scsx/bin/srv") != NULL);
+}
+
+TEST(exec_copy_by_content)
+{
+    /* a plain copy (cp without metadata) of a release program: its bytes name the twin */
+    char buf[64];
+    int in = vfs_open(V, "/opt/XSoft/bin/prog", O_RDONLY, 0);
+    REQUIRE(in >= 0);
+    ssize_t n = read(in, buf, sizeof buf);
+    close(in);
+    int out = vfs_open(V, "/tmp/progcopy", O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    REQUIRE(out >= 0);
+    CHECK(write(out, buf, (size_t)n) == n);
+    close(out);
+    struct gvx_exec x;
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/tmp/progcopy", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_EQ(x.via, GVX_VIA_CONTENT);
+}
+
+TEST(exec_unknown_sparc)
+{
+    struct gvx_exec x;
+    /* a release program without a twin, and a program from the NS volume: the cache */
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/notwin", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_TRANSLATE);
+    CHECK_EQ(strlen(x.sha1), 40);
+    char want[1200];
+    snprintf(want, sizeof want, "%s/data/port-services/native-cache/exec/%s", F.home, x.sha1);
+    CHECK_STREQ(x.path, want);
+    lf_bytes(lfp(&F, "data/ns/0200AB.0"), lf_sparc_hdr, 20, "helper\n", 0755);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/GVX/system/ns/0200AB.0", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_TRANSLATE);
+    /* translated once: the install's cache, then the release's */
+    snprintf(want, sizeof want, "data/port-services/native-cache/exec/%s", x.sha1);
+    lf_copy(lf_native(), lfp(&F, want), 0755);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/GVX/system/ns/0200AB.0", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_EQ(x.via, GVX_VIA_LOCALCACHE);
+    snprintf(want, sizeof want, "releases/r1/native-cache/exec/%s", x.sha1);
+    lf_copy(lf_native(), lfp(&F, want), 0755);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/GVX/system/ns/0200AB.0", &x) == 0);
+    CHECK_EQ(x.via, GVX_VIA_CACHE);
+}
+
+TEST(exec_pinned_and_native)
+{
+    struct gvx_exec x;
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/pinned", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK(strstr(x.path, "/port-root/opt/XSoft/bin/pinned") != NULL);
+    /* Xerox's InstallHPLJ3PrintManager.sh: rm, cp -p, chmod 4755 change nothing */
+    CHECK(vfs_unlink(V, "/opt/XSoft/bin/pinned") == 0);
+    CHECK(fx_put(V, "/opt/XSoft/bin/pinned", "sparc copy", O_TRUNC) == 0);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/pinned", &x) == 0);
+    CHECK(strstr(x.path, "/port-root/opt/XSoft/bin/pinned") != NULL);
+}
+
+TEST(exec_scripts)
+{
+    struct gvx_exec x;
+    char *out[16];
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/script.sh", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_SCRIPT);
+    CHECK_EQ(x.interp, GVX_INTERP_SH);
+    CHECK_EQ(x.bridge, 1);
+    char *a1[] = {"script.sh", "one", NULL};
+    REQUIRE(gvx_exec_argv(&x, a1, out, 16) == 3);
+    CHECK_STREQ(out[0], gvx_exec_host_interp(GVX_INTERP_SH));
+    CHECK_STREQ(out[1], "/opt/XSoft/bin/script.sh");
+    CHECK_STREQ(out[2], "one");
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/cscript", &x) == 0);
+    CHECK_EQ(x.interp, GVX_INTERP_CSH);
+    CHECK_STREQ(x.interp_arg, "-f");
+    char *a2[] = {"cscript", NULL};
+    REQUIRE(gvx_exec_argv(&x, a2, out, 16) == 3);
+    CHECK_STREQ(out[1], "-f");
+    CHECK_STREQ(out[2], "/opt/XSoft/bin/cscript");
+    /* no "#!": the Bourne shell, as Solaris' shells treat it */
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/plain", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_SCRIPT);
+    CHECK_EQ(x.interp, GVX_INTERP_SH);
+    /* a guest working directory resolves relative program paths */
+    REQUIRE(vfs_chdir(V, "/opt/XSoft") == 0);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "bin/script.sh", &x) == 0);
+    CHECK_STREQ(x.guest, "/opt/XSoft/bin/script.sh");
+    vfs_chdir(V, "/");
+}
+
+TEST(exec_shells_and_commands)
+{
+    struct gvx_exec x;
+    char *out[16];
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/bin/sh", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_HOSTCMD);
+    CHECK_EQ(x.bridge, 1);
+    char *a[] = {"sh", "-c", "cd /nowhere; echo x", NULL};
+    REQUIRE(gvx_exec_argv(&x, a, out, 16) == 5);
+    CHECK_STREQ(out[0], "sh");
+    CHECK_STREQ(out[1], "-c");
+    CHECK(strstr(out[2], "command cd") != NULL);
+    CHECK_STREQ(out[4], "cd /nowhere; echo x");
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/usr/bin/pwd", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_PWD);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/usr/bin/awk", &x) == 0);
+    CHECK_EQ(x.interp, GVX_INTERP_AWK);
+    /* a Solaris command the release does not have: the host's */
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/bin/cat", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_HOSTCMD);
+    CHECK(access(x.path, X_OK) == 0);
+    CHECK(gvx_exec_resolve(V, &F.L, "/usr/bin/no-such-command-gvx", &x) < 0 && errno == ENOENT);
+    CHECK(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/missing", &x) < 0 && errno == ENOENT);
+    CHECK(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin", &x) < 0 && errno == EACCES);
+    /* the guest's working directory resolves relative commands */
+    CHECK(gvx_exec_resolve(V, &F.L, "", &x) < 0);
+}
+
+TEST(exec_magic)
+{
+    CHECK_EQ(gvx_exec_magic(lf_sparc_hdr, 20), 's');
+    CHECK_EQ(gvx_exec_magic((const unsigned char *)"#!/bin/sh\n", 10), 'x');
+    CHECK_EQ(gvx_exec_magic((const unsigned char *)"echo hi\n", 8), 't');
+    CHECK_EQ(gvx_exec_magic((const unsigned char *)"a\0b", 3), 'e');
+    FILE *f = fopen(lf_native(), "rb");
+    unsigned char h[64];
+    size_t n = f ? fread(h, 1, sizeof h, f) : 0;
+    if (f) fclose(f);
+    CHECK_EQ(gvx_exec_magic(h, n), 'n');
+}
+
+TEST(sha1)
+{
+    unsigned char d[20];
+    char hex[41];
+    gvx_sha1("abc", 3, d);
+    for (int i = 0; i < 20; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+    CHECK_STREQ(hex, "a9993e364706816aba3e25717850c26c9cd0d89d");
+    gvx_sha1("", 0, d);
+    for (int i = 0; i < 20; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+    CHECK_STREQ(hex, "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    char p[1100];
+    snprintf(p, sizeof p, "%s/abc", F.home);
+    fx_write(p, "abc");
+    CHECK(gvx_sha1_file(p, hex) == 0);
+    CHECK_STREQ(hex, "a9993e364706816aba3e25717850c26c9cd0d89d");
+}
+
+int main(void)
+{
+    lf_init(&F, 1);
+    RUN(layout_session_roundtrip);
+    RUN(layout_mounts);
+    V = gvx_layout_vfs(&F.L, 1000, 1000);
+    if (!V) { perror("vfs"); return 2; }
+    RUN(exec_twin_from_release);
+    RUN(exec_stamped_copy_up);
+    RUN(exec_copy_by_content);
+    RUN(exec_unknown_sparc);
+    RUN(exec_pinned_and_native);
+    RUN(exec_scripts);
+    RUN(exec_shells_and_commands);
+    RUN(exec_magic);
+    RUN(sha1);
+    vfs_free(V);
+    lf_cleanup(&F);
+    return harness_done();
+}
