@@ -1,0 +1,225 @@
+/* test_gvsh.c - gvsh (gvsh/): the shell and its commands work on the session's view of the
+ * file system (vfs/redirect.h), with the Bourne shell's and Solaris's behaviour where
+ * Xerox scripts depend on it. */
+#include "harness.h"
+#include "layout_fixture.h"
+#include <sys/wait.h>
+#include <limits.h>
+#include <stdarg.h>
+
+#ifndef GVSH_BIN
+#error GVSH_BIN: the path of the gvsh program
+#endif
+
+static struct lfix F;
+static char gvsh[PATH_MAX];
+
+/* run gvsh with argv (NULL-terminated, argv[0] the name it is called by) in the session
+   (or outside one: insession 0); stdout and stderr into out; the exit status */
+static int runv(int insession, const char *cwd, char *out, size_t n, const char *const *argv)
+{
+    int p[2];
+    if (pipe(p) < 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(p[1], 1);
+        dup2(p[1], 2);
+        close(p[0]); close(p[1]);
+        char sess[700], sid[600], home[600], cw[600];
+        snprintf(home, sizeof home, "GVX_HOME=%s", F.home);
+        snprintf(sess, sizeof sess, "GVX_SESSION=%s", gvx_layout_session(&F.L, sid, sizeof sid));
+        snprintf(cw, sizeof cw, "GVX_CWD=%s", cwd ? cwd : "/");
+        char *env[] = {home, sess, cw, "PATH=/usr/bin:/bin", "TZ=UTC", NULL};
+        char *noenv[] = {"PATH=/usr/bin:/bin", "TZ=UTC", NULL};
+        execve(gvsh, (char *const *)argv, insession ? env : noenv);
+        _exit(127);
+    }
+    close(p[1]);
+    size_t o = 0;
+    ssize_t r;
+    while (o + 1 < n && (r = read(p[0], out + o, n - 1 - o)) > 0) o += (size_t)r;
+    out[o] = 0;
+    close(p[0]);
+    int st;
+    waitpid(pid, &st, 0);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+#define RUNG(out, ...) runv(1, NULL, out, sizeof out, (const char *const[]){__VA_ARGS__, NULL})
+#define RUNIN(cwd, out, ...) runv(1, cwd, out, sizeof out, (const char *const[]){__VA_ARGS__, NULL})
+/* "sh -c CMD" in the session */
+#define SH(out, cmd) RUNG(out, "sh", "-c", cmd)
+
+static int host_exists(const char *rel)
+{
+    struct stat st;
+    return lstat(lfp(&F, rel), &st) == 0;
+}
+
+TEST(shell_builtins_see_the_view)
+{
+    char out[4096];
+    CHECK_EQ(SH(out, "cd /opt/XSoft/bin && pwd && echo *"), 0);
+    CHECK_STREQ(out, "/opt/XSoft/bin\ncscript notwin pinned plain prog script.sh\n");
+    /* a guest symlink to a directory: pwd -P gives the physical guest path */
+    CHECK_EQ(SH(out, "cd /scsx/bin && pwd && pwd -P"), 0);
+    CHECK_STREQ(out, "/scsx/bin\n/opt/XSoft/SDS/scsx/bin\n");
+    CHECK_EQ(SH(out, "test -d /opt/XSoft/etc && test -f /opt/XSoft/etc/conf && test -x /opt/XSoft/bin/prog && "
+                     "! test -e /opt/XSoft/nothing && echo ok"), 0);
+    CHECK_STREQ(out, "ok\n");
+    CHECK_EQ(SH(out, "read l < /opt/XSoft/etc/conf; echo \"<$l>\"; while read a; do echo \"[$a]\"; done < /opt/XSoft/etc/conf"), 0);
+    CHECK_STREQ(out, "<conf>\n[conf]\n");
+    /* the working directory comes from GVX_CWD */
+    CHECK_EQ(RUNIN("/opt/XSoft/etc", out, "sh", "-c", "pwd; read l < conf; echo $l"), 0);
+    CHECK_STREQ(out, "/opt/XSoft/etc\nconf\n");
+}
+
+TEST(failing_cd_ends_the_shell)
+{
+    /* the Bourne shell: cd is a special built-in, its failure ends a non-interactive shell */
+    char out[4096];
+    int rc = SH(out, "cd /opt/XSoft/nothing; echo notreached");
+    CHECK(rc != 0);
+    CHECK(!strstr(out, "notreached"));
+    CHECK(strstr(out, "can't cd") != NULL);
+    /* also where its status is tested, as in Solaris's sh: a subshell keeps the shell */
+    CHECK(SH(out, "cd /opt/XSoft/nothing 2>/dev/null || echo handled") != 0);
+    CHECK_STREQ(out, "");
+    CHECK_EQ(SH(out, "(cd /opt/XSoft/nothing) 2>/dev/null || echo handled"), 0);
+    CHECK_STREQ(out, "handled\n");
+}
+
+TEST(redirections_go_to_the_session)
+{
+    char out[4096], cmd[1024], hp[256], rel[300];
+    snprintf(hp, sizeof hp, "/tmp/gvsh-test-%d", (int)getpid());
+    snprintf(cmd, sizeof cmd, "echo x > %s && echo y >> %s && read a < %s && echo $a", hp, hp, hp);
+    CHECK_EQ(SH(out, cmd), 0);
+    CHECK_STREQ(out, "x\n");
+    snprintf(rel, sizeof rel, "run%s", hp);
+    CHECK(host_exists(rel));
+    struct stat st;
+    CHECK(lstat(hp, &st) < 0);          /* nothing in the host's /tmp */
+    CHECK_EQ(SH(out, "echo more >> /opt/XSoft/etc/conf2"), 0);
+    CHECK(host_exists("data/root/opt/XSoft/etc/conf2"));
+    CHECK(!host_exists("releases/r1/root/opt/XSoft/etc/conf2"));
+}
+
+TEST(commands)
+{
+    char out[8192];
+    CHECK_EQ(RUNG(out, "cat", "/opt/XSoft/etc/conf"), 0);
+    CHECK_STREQ(out, "conf\n");
+    CHECK_EQ(RUNG(out, "ls", "/opt/XSoft/bin"), 0);
+    CHECK_STREQ(out, "cscript\nnotwin\npinned\nplain\nprog\nscript.sh\n");
+    CHECK_EQ(RUNIN("/opt/XSoft", out, "ls", "-d", "bin", "etc"), 0);
+    CHECK_STREQ(out, "bin\netc\n");
+    CHECK_EQ(RUNG(out, "head", "-1", "/opt/XSoft/bin/script.sh"), 0);
+    CHECK_STREQ(out, "#!/bin/sh\n");
+    CHECK_EQ(RUNG(out, "grep", "-l", "echo hi", "/opt/XSoft/bin/script.sh", "/opt/XSoft/bin/cscript", "/opt/XSoft/etc/conf"), 0);
+    CHECK_STREQ(out, "/opt/XSoft/bin/script.sh\n/opt/XSoft/bin/cscript\n");
+    CHECK_EQ(RUNG(out, "find", "/opt/XSoft", "-name", "s*", "-type", "f"), 0);
+    CHECK(strstr(out, "/opt/XSoft/bin/script.sh\n") && strstr(out, "/opt/XSoft/SDS/scsx/bin/srv\n"));
+    CHECK_EQ(RUNG(out, "awk", "-F:", "{ print NR \":\" $1 }", "/opt/XSoft/etc/conf"), 0);
+    CHECK_STREQ(out, "1:conf\n");
+    CHECK_EQ(RUNG(out, "sed", "s/c/C/", "/opt/XSoft/etc/conf"), 0);
+    CHECK_STREQ(out, "Conf\n");
+    CHECK_EQ(RUNG(out, "wc", "-l", "/opt/XSoft/bin/script.sh"), 0);
+    CHECK(strstr(out, "2 /opt/XSoft/bin/script.sh") != NULL);
+    CHECK_EQ(RUNG(out, "pwd"), 0);
+    CHECK_STREQ(out, "/\n");
+    CHECK_EQ(RUNIN("/scsx/bin", out, "pwd"), 0);
+    CHECK_STREQ(out, "/scsx/bin\n");
+    /* a guest name for a native program: argv[0] names the command */
+    CHECK_EQ(RUNG(out, "-sh", "-c", "echo login"), 0);
+    CHECK_STREQ(out, "login\n");
+    CHECK_EQ(RUNG(out, "gvsh", "basename", "/a/b/c"), 0);
+    CHECK_STREQ(out, "c\n");
+    CHECK_EQ(RUNG(out, "nawk", "BEGIN { printf \"%d\\n\", 6 * 7 }"), 0);
+    CHECK_STREQ(out, "42\n");
+}
+
+TEST(copies_and_removals)
+{
+    /* cp, mv and rm walk directories with descriptors: entries of the release are copied
+       from the release and removed with whiteouts */
+    char out[8192];
+    CHECK_EQ(RUNG(out, "cp", "-r", "/opt/XSoft/etc", "/tmp/cp-test"), 0);
+    CHECK_STREQ(out, "");
+    CHECK_EQ(RUNG(out, "cat", "/tmp/cp-test/conf"), 0);
+    CHECK_STREQ(out, "conf\n");
+    CHECK(host_exists("run/tmp/cp-test/conf"));
+    CHECK_EQ(RUNG(out, "cp", "-r", "/opt/XSoft/etc", "/opt/XSoft/etc2"), 0);
+    CHECK_EQ(RUNG(out, "rm", "-r", "/opt/XSoft/etc"), 0);
+    CHECK_STREQ(out, "");
+    CHECK_EQ(RUNG(out, "ls", "/opt/XSoft"), 0);
+    CHECK(!strstr(out, "etc\n") && strstr(out, "etc2\n"));
+    CHECK(host_exists("releases/r1/root/opt/XSoft/etc/conf"));
+    CHECK(host_exists("data/root/opt/XSoft/.wh.etc"));
+    CHECK_EQ(RUNG(out, "mv", "/opt/XSoft/etc2", "/opt/XSoft/etc"), 0);
+    CHECK_EQ(RUNG(out, "cat", "/opt/XSoft/etc/conf"), 0);
+    CHECK_STREQ(out, "conf\n");
+    /* across mounts (/tmp to /opt): mv copies */
+    CHECK_EQ(SH(out, "echo moved > /tmp/m"), 0);
+    CHECK_EQ(RUNG(out, "mv", "/tmp/m", "/opt/XSoft/etc/m"), 0);
+    CHECK_STREQ(out, "");
+    CHECK(host_exists("data/root/opt/XSoft/etc/m"));
+    CHECK(!host_exists("run/tmp/m"));
+    CHECK_EQ(RUNG(out, "mkdir", "-p", "/opt/XSoft/new/dir"), 0);
+    CHECK_EQ(RUNG(out, "touch", "/opt/XSoft/new/dir/f"), 0);
+    CHECK_EQ(RUNG(out, "chmod", "600", "/opt/XSoft/new/dir/f"), 0);
+    CHECK_EQ(RUNG(out, "ls", "-l", "/opt/XSoft/new/dir/f"), 0);
+    CHECK(strncmp(out, "-rw-------", 10) == 0);
+    CHECK_EQ(RUNG(out, "ln", "-s", "dir/f", "/opt/XSoft/new/l"), 0);
+    CHECK_EQ(RUNG(out, "ls", "-l", "/opt/XSoft/new/l"), 0);
+    CHECK(strstr(out, "/opt/XSoft/new/l -> dir/f") != NULL);
+    CHECK_EQ(RUNG(out, "rm", "-rf", "/opt/XSoft/new"), 0);
+    CHECK_EQ(RUNG(out, "ls", "/opt/XSoft"), 0);
+    CHECK(!strstr(out, "new"));
+}
+
+TEST(solaris_commands)
+{
+    char out[4096];
+    CHECK_EQ(RUNG(out, "uname", "-a"), 0);
+    CHECK(strncmp(out, "SunOS ", 6) == 0 && strstr(out, " 5.6 Generic_105181-05 sun4u sparc SUNW,Ultra-1\n"));
+    CHECK_EQ(RUNG(out, "uname"), 0);
+    CHECK_STREQ(out, "SunOS\n");
+    CHECK_EQ(RUNG(out, "uname", "-r"), 0);
+    CHECK_STREQ(out, "5.6\n");
+    /* xnstime sets the clock with "date mmddHHMMyyyy": accepted, the clock stays */
+    CHECK_EQ(RUNG(out, "date", "121117302026"), 0);
+    CHECK(strlen(out) > 10);
+    CHECK_EQ(RUNG(out, "echo", "a\\tb\\c"), 0);
+    CHECK_STREQ(out, "a\tb");
+    CHECK_EQ(RUNG(out, "ps", "-f"), 0);
+    CHECK(strncmp(out, "     UID   PID  PPID  C    STIME TTY      TIME CMD\n", 50) == 0);
+    CHECK_EQ(RUNG(out, "rsh", "somehost", "ls"), 1);
+    CHECK_EQ(RUNG(out, "banner", "OK"), 0);
+    CHECK(strchr(out, '#') != NULL);
+}
+
+TEST(outside_a_session)
+{
+    /* without GVX_SESSION gvsh is a plain shell on the host's files */
+    char out[4096], cmd[PATH_MAX + 64];
+    snprintf(cmd, sizeof cmd, "cd %s/releases/r1/root/opt/XSoft/etc && cat conf && pwd", F.home);
+    CHECK_EQ(runv(0, NULL, out, sizeof out, (const char *const[]){"sh", "-c", cmd, NULL}), 0);
+    char want[PATH_MAX + 32];
+    snprintf(want, sizeof want, "conf\n%s/releases/r1/root/opt/XSoft/etc\n", F.home);
+    CHECK_STREQ(out, want);
+}
+
+int main(void)
+{
+    if (!realpath(GVSH_BIN, gvsh)) { perror(GVSH_BIN); return 2; }
+    lf_init(&F, 1);
+    RUN(shell_builtins_see_the_view);
+    RUN(failing_cd_ends_the_shell);
+    RUN(redirections_go_to_the_session);
+    RUN(commands);
+    RUN(copies_and_removals);
+    RUN(solaris_commands);
+    RUN(outside_a_session);
+    lf_cleanup(&F);
+    return harness_done();
+}

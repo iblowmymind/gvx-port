@@ -31,14 +31,16 @@ endif
 
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
          $(OUT)/tests/test_pidreg $(OUT)/tests/test_bridge $(OUT)/tests/test_rtfs \
-         $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets
-PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(BRIDGE) $(OUT)/bin/gvxctl $(OUT)/bin/gvxapplets
+         $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh
+PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(BRIDGE) $(OUT)/bin/gvxctl $(OUT)/bin/gvsh
 
 # gvxctl: the session supervisor
 GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
 GVXCTL_HDR := gvxctl/gvxctl.h
 
 all: $(LIBVFS) $(PROGS)
+
+include gvsh/gvsh.mk
 
 $(BRIDGE): bridge/gvxbridge.c $(VFS_SRC) $(VFS_HDR)
 	@mkdir -p $(dir $@)
@@ -68,14 +70,9 @@ $(OUT)/bin/gvxctl: $(GVXCTL_SRC) $(GVXCTL_HDR) $(LIBVFS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -Igvxctl $(CFLAGS) $(WFLAGS) -o $@ $(GVXCTL_SRC) $(LIBVFS)
 
-# gvxapplets: the Solaris commands the port answers itself (applets/applets.h)
-$(OUT)/bin/gvxapplets: applets/gvxapplets.c applets/applets.c applets/applets.h $(LIBVFS)
+$(OUT)/tests/test_applets: tests/unit/test_applets.c gvsh/applets.c gvsh/applets.h tests/unit/harness.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) -Iapplets $(CFLAGS) $(WFLAGS) -o $@ applets/gvxapplets.c applets/applets.c $(LIBVFS)
-
-$(OUT)/tests/test_applets: tests/unit/test_applets.c applets/applets.c applets/applets.h tests/unit/harness.h
-	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) -Iapplets $(CFLAGS) $(WFLAGS) -o $@ $< applets/applets.c
+	$(CC) $(CPPFLAGS) -Igvsh $(CFLAGS) $(WFLAGS) -o $@ $< gvsh/applets.c
 
 $(OUT)/tests/test_config: tests/unit/test_config.c gvxctl/config.c $(GVXCTL_HDR) tests/unit/harness.h
 	@mkdir -p $(dir $@)
@@ -92,6 +89,10 @@ $(OUT)/tests/test_pidreg: tests/unit/test_pidreg.c tests/unit/harness.h $(LIBVFS
 $(OUT)/tests/test_bridge: tests/unit/test_bridge.c tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS) $(BRIDGE)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DBRIDGE_SO='"$(BRIDGE)"' -o $@ $< $(LIBVFS)
+
+$(OUT)/tests/test_gvsh: tests/unit/test_gvsh.c tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS) $(GVSH)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DGVSH_BIN='"$(GVSH)"' -o $@ $< $(LIBVFS)
 
 # the runtime's file layer, compiled alone with the few runtime symbols it uses stubbed
 $(OUT)/tests/test_rtfs: tests/unit/test_rtfs.c runtime/rt_fs.c runtime/rt_fs.h runtime/host.h tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS)
@@ -128,9 +129,11 @@ $(OUT)/tests/test_harness: tests/unit/test_harness.c tests/unit/harness.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $<
 
-test: $(TESTS) $(OUT)/tests/vfs-fuzz
+test: $(TESTS) $(OUT)/tests/vfs-fuzz $(GVSH)
 	@set -e; for t in $(TESTS); do echo "== $$t"; $$t; done; \
 	echo "== environment variables"; sh tests/check-env.sh; \
+	echo "== gvsh: vendored sources"; sh tests/gvsh/check-vendor.sh gvsh/vendor/dash gvsh/vendor/toybox; \
+	echo "== gvsh: redirections"; sh tests/gvsh/check-redirect.sh vfs/redirect.h $(GVSH_OBJS); \
 	echo "== vfs-fuzz ($(FUZZ_SHORT) steps per case mode)"; \
 	$(OUT)/tests/vfs-fuzz --steps $(FUZZ_SHORT) --seed 1 --casefold off; \
 	$(OUT)/tests/vfs-fuzz --steps $(FUZZ_SHORT) --seed 2 --casefold on; \

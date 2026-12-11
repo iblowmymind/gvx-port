@@ -44,10 +44,14 @@ static inline void lf_copy(const char *from, const char *to, mode_t mode)
 {
     FILE *i = fopen(from, "rb");
     if (!i) { perror(from); exit(2); }
-    static char buf[1 << 20];
-    size_t n = fread(buf, 1, sizeof buf, i);
+    size_t cap = 1 << 20, n = 0, r;
+    char *buf = malloc(cap);
+    while (buf && (r = fread(buf + n, 1, cap - n, i)) > 0)
+        if ((n += r) == cap) buf = realloc(buf, cap *= 2);
     fclose(i);
+    if (!buf) { perror("lf_copy"); exit(2); }
     lf_bytes(to, buf, n, NULL, mode);
+    free(buf);
 }
 
 /* a host-native executable (any will do: it is never run by the tests) */

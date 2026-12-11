@@ -48,7 +48,7 @@ bad=$(while read -r guest host args; do
         esac ;;
     "$rel"/port-services/*)
         case ${host##*/} in
-        gvxctl|gvxapplets|xnskernel|x8proxy|xist-timestamp) ;;
+        gvxctl|gvsh|xnskernel|x8proxy|xist-timestamp) ;;
         *) echo "program $host (from $guest)" ;;
         esac ;;
     esac
