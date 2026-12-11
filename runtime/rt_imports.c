@@ -79,7 +79,7 @@ static int msg_flags(uint32_t f)
     return l;
 }
 /* guest sockaddr -> host */
-static socklen_t sa_in(uint32_t ga, socklen_t len, struct sockaddr_storage *h)
+static socklen_t sa_in_(uint32_t ga, socklen_t len, struct sockaddr_storage *h, int bind_side)
 {
     memset(h, 0, sizeof *h);
     if (!ga) return 0;
@@ -88,21 +88,26 @@ static socklen_t sa_in(uint32_t ga, socklen_t len, struct sockaddr_storage *h)
     h->ss_family = LDU16(ga);
     if (h->ss_family == AF_UNIX) {
         struct sockaddr_un *u = (struct sockaddr_un *)h;
-        /* the socket's file through the install overlay (GlobalView's command channels live
-           in /opt/XSoft/GVX/misc); a path too long for sun_path gets a short alias in /tmp */
+        /* the socket's file through the session's view (GlobalView's command channels
+           live in /opt/XSoft/GVX/misc, X's in /tmp); a host name too long for sun_path
+           gets a short alias in the session's run/sock */
         char gp[sizeof u->sun_path + 1], hb[4096];
         size_t gl = len > 2 ? len - 2 : 0;
         if (gl > sizeof gp - 1) gl = sizeof gp - 1;
         memcpy(gp, G2H(ga + 2), gl); gp[gl] = 0;
-        const char *hp = gp[0] ? rt_hpath(gp, hb, sizeof hb) : gp;
+        const char *hp = gp[0] && rt_vfs ? rt_fs_host(gp, bind_side, hb, sizeof hb) : gp;
+        if (!hp && gp[0]) hp = rt_fs_host(gp, 1, hb, sizeof hb);   /* (a name bound with an alias) */
+        if (!hp) hp = gp;
         if (hp != gp && strcmp(hp, gp)) {
             if (strlen(hp) >= sizeof u->sun_path) {
                 uint32_t hsh = 2166136261u;
                 for (const char *c = hp; *c; c++) hsh = (hsh ^ (uint8_t)*c) * 16777619u;
-                char d[64];
-                snprintf(d, sizeof d, "/tmp/.gvx-sock-%u", (unsigned)getuid());
-                mkdir(d, 0700);
-                snprintf(u->sun_path, sizeof u->sun_path, "%s/%08x", d, hsh);
+                char rel[32], fb[64];
+                snprintf(rel, sizeof rel, "sock/%08x", hsh);
+                snprintf(fb, sizeof fb, ".gvx-sock-%u/%08x", (unsigned)getuid(), hsh);
+                rt_run_path(rel, fb, hb, sizeof hb);
+                if (bind_side) unlink(hb);
+                snprintf(u->sun_path, sizeof u->sun_path, "%s", hb);
             } else
                 snprintf(u->sun_path, sizeof u->sun_path, "%s", hp);
             len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(u->sun_path) + 1);
@@ -111,6 +116,7 @@ static socklen_t sa_in(uint32_t ga, socklen_t len, struct sockaddr_storage *h)
     }
     return len;
 }
+static socklen_t sa_in(uint32_t ga, socklen_t len, struct sockaddr_storage *h) { return sa_in_(ga, len, h, 0); }
 static void sa_out(uint32_t ga, uint32_t glenp, struct sockaddr_storage *h, socklen_t hl)
 {
     if (!ga || !glenp) return;
@@ -143,7 +149,7 @@ static uint32_t t_connect(CPU *C)
 static uint32_t t_bind(CPU *C)
 {
     struct sockaddr_storage h;
-    socklen_t l = sa_in(A(1), A(2), &h);
+    socklen_t l = sa_in_(A(1), A(2), &h, 1);
     CHKR(bind(SA(0), (struct sockaddr *)&h, l));
 }
 static uint32_t t_listen(CPU *C) { CHKR(listen(SA(0), SA(1))); }
@@ -299,11 +305,12 @@ static uint32_t t_exit(CPU *C)
 {
     int st = SA(0);
     while (natexit) rt_call_guest(C, atexit_fns[--natexit], 0);
+    rt_fs_exit();
     fflush(NULL);
     if (rt_trace) rt_log("exit(%d)", st);
     _exit(st);
 }
-static uint32_t t__exit(CPU *C) { fflush(NULL); _exit(SA(0)); }
+static uint32_t t__exit(CPU *C) { fflush(NULL); rt_fs_exit(); _exit(SA(0)); }
 static uint32_t t_time(CPU *C)
 {
     time_t t = time(NULL);

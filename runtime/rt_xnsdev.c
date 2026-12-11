@@ -6,12 +6,16 @@
  */
 #include "host.h"
 #include "rt.h"
+#include "layout.h"
 #include "xnsproto.h"
 
 const char *rt_xnsk_socket(void)
 {
     const char *e = getenv("GVX_XNSK_SOCKET");
-    return e && *e ? e : XNSK_SOCKET_DEFAULT;
+    static char b[4096];
+    if (e && *e) return e;
+    if (rt_layout && !b[0]) gvx_layout_path(rt_layout, rt_layout->run, "xnskernel.sock", b, sizeof b);
+    return b[0] ? b : XNSK_SOCKET_DEFAULT;
 }
 #include <errno.h>
 #include <fcntl.h>
@@ -78,11 +82,19 @@ static int connect_xnsk(char *key, size_t keylen)
     int fd = socket(AF_UNIX, XNSK_SOCKTYPE, 0);
     if (!key) rt_nofile_lift(0);
     if (fd < 0) return -1;
-    char mine[96];
+    char mine[4096], rel[96], fb[96];
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    snprintf(mine, sizeof mine, "/tmp/.gxnc-%u-%u-%lx-%u", (unsigned)getuid(), (unsigned)getpid(),
+    snprintf(rel, sizeof rel, "xns/c%u-%lx-%u", (unsigned)getpid(),
              (unsigned long)(tv.tv_sec ^ tv.tv_usec), (unsigned)__sync_fetch_and_add(&xns_conn_seq, 1));
+    snprintf(fb, sizeof fb, ".gxnc-%u-%s", (unsigned)getuid(), rel + 5);
+    rt_run_path(rel, fb, mine, sizeof mine);
+    if (strlen(mine) >= sizeof ((struct sockaddr_un *)0)->sun_path) {
+        rt_log("XNS: socket name too long: %s", mine);
+        close(fd);
+        errno = ENAMETOOLONG;
+        return -1;
+    }
     struct sockaddr_un la = {.sun_family = AF_UNIX};
     snprintf(la.sun_path, sizeof la.sun_path, "%s", mine);
     unlink(mine);
@@ -123,9 +135,11 @@ static uint32_t key_hash(const char *s)
    critical section so unrelated processes contend normally. */
 static int conn_lock(int fd, char kind, int nowait)
 {
-    char key[108], path[160];
+    char key[108], path[4096], rel[64], fb[64];
     if (conn_key(fd, key, sizeof key) < 0) return -1;
-    snprintf(path, sizeof path, "/tmp/.gxnl-%u-%08x-%c", (unsigned)getuid(), key_hash(key), kind);
+    snprintf(rel, sizeof rel, "locks/gxnl-%08x-%c", key_hash(key), kind);
+    snprintf(fb, sizeof fb, ".gxnl-%u-%08x-%c", (unsigned)getuid(), key_hash(key), kind);
+    rt_run_path(rel, fb, path, sizeof path);
     rt_nofile_lift(1);
     int lfd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     rt_nofile_lift(0);

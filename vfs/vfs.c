@@ -1042,6 +1042,29 @@ out:
     return rc;
 }
 
+/* the host name a new socket (bind) gets: the parent made to exist in its upper */
+int vfs_newname(struct vfs *v, const char *path, char *host, size_t n)
+{
+    struct walk *w = malloc(sizeof *w);
+    int rc = -1;
+    if (walk(v, path, 0, w, 0) < 0) goto out;
+    if (w->e.exists) {
+        if (w->e.src == SRC_UPPER || w->e.src == SRC_HOST || w->e.src == SRC_DEV) { snprintf(host, n, "%s", w->e.host); rc = 0; }
+        else errno = EADDRINUSE;
+        goto out;
+    }
+    if (!is_union(w->e.kind) && (w->e.mountroot || !w->parent.synth)) { snprintf(host, n, "%s", w->e.host); rc = 0; goto out; }
+    if (ensure_upper(v, &w->parent) < 0) goto out;
+    disk_new(v, w->parent.up, w->e.name, w->e.updisk, sizeof w->e.updisk);
+    join(host, n, w->parent.up, w->e.updisk);
+    drop_whiteout(v, &w->parent, w->e.name);
+    tr(v, "newname", w->e.guest, "upper", host);
+    rc = 0;
+out:
+    free(w);
+    return rc;
+}
+
 /* ------------------------------------------------------------------ directories */
 struct vfs_dir {
     struct vfs_dirent *ents;

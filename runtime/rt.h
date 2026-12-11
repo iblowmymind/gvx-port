@@ -2,6 +2,7 @@
 #ifndef GVX_RT_H
 #define GVX_RT_H
 #include "cpu.h"
+#include "rt_fs.h"
 #include <stdio.h>
 #include <sys/types.h>
 #include <sys/select.h>
@@ -112,14 +113,9 @@ void rt_apply_nofile(void);
 void rt_nofile_lift(int on);   /* runtime-internal descriptors: outside the guest's limit */
 #define SOL_NOFILE_MAX 1024
 
-/* file system path mapping */
-const char *rt_path(uint32_t guest_ptr, char *buf, size_t n);
-const char *rt_hpath(const char *sol_path, char *buf, size_t n);
-const char *rt_accounts(int group);
-const char *rt_original_for_read(const char *hp, char *buf, size_t n);   /* synthesized /etc/passwd (0), /etc/group (1) */
-int rt_unrelocate_env(const char *in, char *out, size_t n);
+/* the file system: rt_fs.h; accounts and the exec of guest programs */
+const char *rt_accounts(int group);   /* synthesized /etc/passwd (0), /etc/group (1) */
 int rt_rewrite_cmd(const char *in, char *out, size_t n);
-int rt_is_sparc_elf(const char *host_path);
 int rt_priv_ok(int r);
 int rt_host_exec(const char *path, char **argv, char **envp);
 int rt_seteuid(uint32_t u);

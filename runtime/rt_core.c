@@ -252,10 +252,10 @@ static int emu_shared_record(uint32_t a, uint32_t len, int fd, off_t off)
 /* backing position x holds original-file byte reloff+x */
 static int emu_backing_fd(uint32_t lo, uint32_t span, int fd, off_t reloff, struct stat *st)
 {
-    char dir[128], path[512], tmp[512];
-    const char *td = getenv("TMPDIR");
-    snprintf(dir, sizeof dir, "%s/.gvx-shm.%u", td && *td ? td : "/tmp", (unsigned)getuid());
-    mkdir(dir, 0700);
+    char dir[4096], path[4400], tmp[4500], fb[64];
+    snprintf(fb, sizeof fb, ".gvx-shm.%u/0", (unsigned)getuid());
+    rt_run_path("shm/0", fb, dir, sizeof dir);
+    *strrchr(dir, '/') = 0;
     snprintf(path, sizeof path, "%s/map.%u.%llx.%llx.%x.%llx.%x", dir,
              (unsigned)getpgrp(), (unsigned long long)st->st_dev,
              (unsigned long long)st->st_ino, lo, (unsigned long long)reloff, span);
@@ -1002,10 +1002,7 @@ static void *guest_main(void *unused)
     uint32_t *ga = calloc(g_argc + 1, 4), *ge = calloc(envc + 1, 4);
     uint32_t platform = push_str(&sp, "SUNW,Ultra-1");
     uint32_t execname = push_str(&sp, rt_guest_execname ? rt_guest_execname : g_argv[0]);
-    for (int i = envc - 1; i >= 0; i--) {
-        char eb[8192];
-        ge[i] = push_str(&sp, rt_unrelocate_env(g_envp[i], eb, sizeof eb) ? eb : g_envp[i]);
-    }
+    for (int i = envc - 1; i >= 0; i--) ge[i] = push_str(&sp, g_envp[i]);
     for (int i = g_argc - 1; i >= 0; i--) ga[i] = push_str(&sp, g_argv[i]);
     sp &= ~7u;
     /* auxv (type,value) pairs */

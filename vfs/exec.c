@@ -8,6 +8,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <stdarg.h>
 
 /* the commands Xerox scripts and programs name that are the host's until gvsh */
 static const struct { const char *path; int interp; int kind; } wellknown[] = {
@@ -237,6 +239,7 @@ static int resolve(struct vfs *v, const struct gvx_layout *L, const char *path, 
     struct stat st;
     if (stat(r->host, &st) < 0) goto out;
     if (S_ISDIR(st.st_mode) || !S_ISREG(st.st_mode)) { errno = EACCES; goto out; }
+    if (v ? vfs_access(v, r->guest, X_OK) < 0 : access(r->host, X_OK) < 0) goto out;
     if (r->pinned) {
         x->kind = GVX_EXEC_FILE;
         snprintf(x->path, sizeof x->path, "%s", r->host);
@@ -313,4 +316,155 @@ int gvx_exec_argv(const struct gvx_exec *x, char *const argv[], char **out, int 
 #undef PUT
     out[n] = NULL;
     return n;
+}
+
+/* ------------------------------------------------------------------ running it */
+/* environment entries every program of the session gets, also when the guest builds an
+   environment of its own (the File Service's 58adm starts VCSR with one) */
+static const char *const session_env[] = {
+    "GVX_HOME", "GVX_SESSION", "GVX_FAKEROOT", "GVX_LOG", "GVX_TRACE", "GVX_XNSK_SOCKET", "GVX_TEST_PAGESIZE",
+    "GVX_SHM_ARENA", "GVX_WAKE_PIPE", "GVX_PRINTER_DEV", "GVX_CACHE_STRICT", "GVX_MODPORT", "GVX_BRIDGE",
+};
+#define NSESSION_ENV (sizeof session_env / sizeof *session_env)
+
+static void say(void (*log)(const char *), const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void say(void (*log)(const char *), const char *fmt, ...)
+{
+    if (!log) return;
+    char b[2 * VFS_PATH_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    log(b);
+}
+
+static int env_find(char **env, int n, const char *name)
+{
+    size_t l = strlen(name);
+    for (int i = 0; i < n; i++) if (!strncmp(env[i], name, l) && env[i][l] == '=') return i;
+    return -1;
+}
+static void env_set(char **env, int *n, int max, const char *name, char *kv)
+{
+    int i = env_find(env, *n, name);
+    if (i >= 0) env[i] = kv;
+    else if (*n < max - 1) { env[(*n)++] = kv; env[*n] = NULL; }
+}
+static void env_unset(char **env, int *n, const char *name)
+{
+    int i;
+    while ((i = env_find(env, *n, name)) >= 0) {
+        memmove(env + i, env + i + 1, (size_t)(*n - i) * sizeof *env);
+        (*n)--;
+    }
+}
+
+static int mkdirs_to(const char *file)
+{
+    char d[VFS_PATH_MAX];
+    snprintf(d, sizeof d, "%s", file);
+    for (char *q = d + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(d, 0755); *q = '/'; }
+    return 0;
+}
+
+/* the fallback: translate a SPARC program into the install's own cache */
+static int translate(const struct gvx_layout *L, const struct gvx_exec *x, void (*log)(const char *))
+{
+    const char *strict = getenv("GVX_CACHE_STRICT");
+    if (strict && *strict == '1') {
+        say(log, "exec %s: no native code (sha1 %s) and GVX_CACHE_STRICT=1", x->guest, x->sha1);
+        errno = ENOEXEC;
+        return -1;
+    }
+    char tool[VFS_PATH_MAX], out[VFS_PATH_MAX + 32], work[VFS_PATH_MAX + 16], logf[VFS_PATH_MAX];
+    gvx_layout_path(L, L->release, "port-services/translator/build.py", tool, sizeof tool);
+    snprintf(out, sizeof out, "%s.tmp%d", x->path, (int)getpid());
+    snprintf(work, sizeof work, "%s.build", x->path);
+    gvx_layout_path(L, L->logs, "translate.log", logf, sizeof logf);
+    mkdirs_to(x->path);
+    say(log, "exec %s: translating (sha1 %s) into %s", x->guest, x->sha1, x->path);
+    pid_t p = fork();
+    if (p < 0) return -1;
+    if (p == 0) {
+        int lf = open(logf, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (lf >= 0) { dup2(lf, 1); dup2(lf, 2); }
+        int nf = open("/dev/null", O_RDONLY);
+        if (nf >= 0) dup2(nf, 0);
+        unsetenv("GVX_SESSION");
+        unsetenv("LD_PRELOAD");
+        execlp("python3", "python3", "-I", tool, x->src, out, "--work", work, (char *)NULL);
+        _exit(127);
+    }
+    int st;
+    while (waitpid(p, &st, 0) < 0 && errno == EINTR) ;
+    if (!WIFEXITED(st) || WEXITSTATUS(st) || rename(out, x->path) < 0) {
+        unlink(out);
+        say(log, "exec %s: translation failed (see %s)", x->guest, logf);
+        errno = ENOEXEC;
+        return -1;
+    }
+    return 0;
+}
+
+int gvx_exec_run(struct vfs *v, const struct gvx_layout *L, const char *path, char *const argv[], char *const envp[],
+                 void (*log)(const char *))
+{
+    struct gvx_exec *x = malloc(sizeof *x);
+    if (!x) { errno = ENOMEM; return -1; }
+    if (gvx_exec_resolve(v, L, path, x) < 0) { int e = errno; free(x); errno = e; return -1; }
+    if (x->kind == GVX_EXEC_PWD) {
+        /* the program would print the working directory and exit */
+        printf("%s\n", vfs_getcwd(v));
+        fflush(NULL);
+        _exit(0);
+    }
+    if (x->kind == GVX_EXEC_TRANSLATE && translate(L, x, log) < 0) { int e = errno; free(x); errno = e; return -1; }
+    /* the environment: the caller's, the session's settings, the working directory, and for
+       host programs the shell bridge */
+    static char *env[1024];
+    static char kv[NSESSION_ENV][2048], cwdkv[VFS_PATH_MAX + 16], prekv[VFS_PATH_MAX + 16];
+    int n = 0;
+    while (envp && envp[n] && n < 980) { env[n] = envp[n]; n++; }
+    env[n] = NULL;
+    for (unsigned k = 0; k < NSESSION_ENV; k++) {
+        const char *val = getenv(session_env[k]);
+        if (!val || env_find(env, n, session_env[k]) >= 0) continue;
+        snprintf(kv[k], sizeof kv[k], "%s=%s", session_env[k], val);
+        env_set(env, &n, 1024, session_env[k], kv[k]);
+    }
+    snprintf(cwdkv, sizeof cwdkv, "GVX_CWD=%s", vfs_getcwd(v));
+    env_set(env, &n, 1024, "GVX_CWD", cwdkv);
+    char *const *nargv = argv;
+    static char *av[1024];
+    if (x->kind == GVX_EXEC_SCRIPT || x->kind == GVX_EXEC_HOSTCMD) {
+        if (gvx_exec_argv(x, argv, av, 1024) < 0) { free(x); errno = E2BIG; return -1; }
+        nargv = av;
+    }
+    if (x->bridge) {
+        char lib[VFS_PATH_MAX];
+        const char *b = getenv("GVX_BRIDGE");
+        if (!b || !*b) b = gvx_layout_path(L, L->release, "port-services/lib/gvxbridge.so", lib, sizeof lib);
+        snprintf(prekv, sizeof prekv, "LD_PRELOAD=%s", b);
+        env_set(env, &n, 1024, "LD_PRELOAD", prekv);
+        /* the host program's own working directory: the guest's, where the host has it */
+        struct vfs_res *res = malloc(sizeof *res);
+        if (res && vfs_resolve(v, ".", 0, res) == 0 && res->host[0] && chdir(res->host) == 0) { }
+        else if (chdir("/") < 0) { /* nothing better */ }
+        free(res);
+    } else
+        env_unset(env, &n, "LD_PRELOAD");
+    if (log && getenv("GVX_TRACE") && *getenv("GVX_TRACE")) {
+        char ab[2048];
+        int o = 0;
+        for (int k = 0; nargv[k] && o < 2000; k++) o += snprintf(ab + o, sizeof ab - o, " '%s'", nargv[k]);
+        say(log, "execve(\"%s\") -> %s%s", path, x->path, ab);
+    }
+    fflush(NULL);
+    execve(x->path, nargv, env);
+    int e = errno;
+    say(log, "execve(\"%s\") -> %s: %s", path, x->path, strerror(e));
+    free(x);
+    errno = e;
+    return -1;
 }
