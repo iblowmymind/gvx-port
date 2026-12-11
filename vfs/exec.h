@@ -7,8 +7,9 @@
  *   2. pinned, or a host-native executable: run it; gvsh (GVX_GVSH, which the view's
  *      /bin/sh and Solaris command paths link to) gets the name it was run by in argv[0];
  *   3. a SPARC executable: its native twin in port-root (the release's file at its path,
- *      or a copy whose origin is a release file with a twin), else the native cache by the
- *      sha1 of the content (the release's, then the install's own), else a translation
+ *      or a copy whose origin is a release file with a twin, or a copy with the bytes of a
+ *      release program with a twin, apart from fixval's "#VCS/" stamp at its end), else
+ *      the native cache by the sha1 of the content (the release's, then the install's own), else a translation
  *      into the install's cache;
  *   4. a script ("#!", or no magic at all: /bin/sh): its interpreter, itself resolved
  *      through the VFS, with the script's guest path.
@@ -23,7 +24,7 @@ enum gvx_exec_kind {
     GVX_EXEC_TRANSLATE,     /* a SPARC program with no native code yet: src -> path */
     GVX_EXEC_SCRIPT,        /* path is the interpreter's program; the script is guest */
 };
-enum { GVX_VIA_NONE, GVX_VIA_LOWER, GVX_VIA_ORIGIN, GVX_VIA_CONTENT, GVX_VIA_CACHE, GVX_VIA_LOCALCACHE };
+enum { GVX_VIA_NONE, GVX_VIA_LOWER, GVX_VIA_ORIGIN, GVX_VIA_CONTENT, GVX_VIA_STAMPED, GVX_VIA_CACHE, GVX_VIA_LOCALCACHE };
 /* gvsh's guest path */
 #define GVX_GVSH "/opt/XSoft/port/bin/gvsh"
 

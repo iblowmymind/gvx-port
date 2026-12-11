@@ -198,6 +198,57 @@ TEST(exec_copy_by_content)
     CHECK_EQ(x.via, GVX_VIA_CONTENT);
 }
 
+/* write a guest file through the view */
+static void put(const char *path, const void *b, size_t n)
+{
+    int fd = vfs_open(V, path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    REQUIRE(fd >= 0);
+    CHECK(write(fd, b, n) == (ssize_t)n);
+    close(fd);
+}
+
+TEST(exec_stamped_copy_elsewhere)
+{
+    /* the File Service's Install Service copies FS/p10 to bin/p10 (a new file: no origin),
+       then fixval stamps the copy: the stamp differs, the program is the release's */
+    char buf[256], body[256];
+    int in = vfs_open(V, "/scsx/FS/p10", O_RDONLY, 0);
+    REQUIRE(in >= 0);
+    ssize_t n = read(in, buf, sizeof buf);
+    close(in);
+    REQUIRE(n > 40);
+    char *st = memmem(buf, (size_t)n, "#VCS/00/58adm/FS/0053057381/", 28);
+    REQUIRE(st != NULL);
+    memcpy(st, "#VCS/01/58adm/FS/4020338472/", 28);
+    put("/scsx/bin/p10", buf, (size_t)n);
+    struct vfs_res r;
+    REQUIRE(vfs_resolve(V, "/scsx/bin/p10", 0, &r) == 0);
+    CHECK(r.from_upper);
+    CHECK_STREQ(r.origin, "");
+    struct gvx_exec x;
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/p10", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_EQ(x.via, GVX_VIA_STAMPED);
+    CHECK(strstr(x.path, ".gvx-native/opt/XSoft/SDS/scsx/FS/p10") != NULL);
+    /* a stamp of another length, or a change before the stamp: not the release's program */
+    memcpy(body, buf, (size_t)n);
+    memcpy(body + (st - buf), "#VCS/01/58adm/FS/40203384720/.........../\n", 42);
+    put("/scsx/bin/p10b", body, (size_t)(st - buf) + 42);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/p10b", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_TRANSLATE);
+    memcpy(body, buf, (size_t)n);
+    body[22] ^= 1;
+    put("/scsx/bin/p10c", body, (size_t)n);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/p10c", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_TRANSLATE);
+    /* no stamp at all: only the exact bytes count */
+    memcpy(body, buf, (size_t)n);
+    memset(body + (st - buf), ' ', 10);
+    put("/scsx/bin/p10d", body, (size_t)n);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/p10d", &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_TRANSLATE);
+}
+
 TEST(exec_unknown_sparc)
 {
     struct gvx_exec x;
@@ -368,6 +419,7 @@ int main(void)
     RUN(exec_twin_from_release);
     RUN(exec_stamped_copy_up);
     RUN(exec_copy_by_content);
+    RUN(exec_stamped_copy_elsewhere);
     RUN(exec_unknown_sparc);
     RUN(exec_pinned_and_native);
     RUN(exec_scripts);
