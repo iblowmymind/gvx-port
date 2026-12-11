@@ -1,0 +1,42 @@
+-- A made-up keyboard description in the format of GlobalView's bwsdata/*Keyboard.data
+-- (the X keycodes of an IBM AIX server), for tests/unit/test_keyboard.c.
+
+[Header]
+Version: 1
+LayoutID: 0
+KeyboardType: 4
+
+[SoftKeys]
+NumberOfKeys: 3
+NumberOfUnused: 0
+GapWidth: 9
+KeyWidth: 59
+Trigger: TF1
+GapWidth: 9
+KeyWidth: 59
+Trigger: TF2
+
+[Mouse Buttons]
+MOUSERIGHT: 3
+MOUSELEFT: 1
+
+[Keyboard Mapping]
+-- HOLE00: 
+BF8: 107
+SYSTEMBIT: 134          -- = LF1
+LF7: 93
+LF16: 88
+TF1: 120
+TF2: 79H
+TF3: 122  -- hex and comment
+HOLE7C: 250
+HOLE7D: 17x
+  ONE: 10
+Q: 25
+A: 39
+COLON: 47
+RET: 51
+SPACE: 69
+SPACEBAR: 69
+LEFTSHIFT: 52
+GRAVE: 9
