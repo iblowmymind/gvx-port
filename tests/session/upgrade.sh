@@ -125,7 +125,8 @@ fsl=$(wc -l <"$GVX_HOME/logs/fileservice.log" 2>/dev/null || echo 0)
 start_session
 wait_for 1800 "logon sheet ($B)" has_window "Logon Option Sheet" || fail "no logon sheet on $B (see $GVX_HOME/logs)"
 [ "$(cat "$GVX_HOME/run/misc/upgrade-test" 2>/dev/null)" = upgrade-test-B ] || fail "B's XWSScript did not run"
-napp=$(grep -c 'copied into loader' "$GVX_HOME/logs/install.log" 2>/dev/null)
+# (a new version of an installed application overwrites the loader's file)
+napp=$(grep -c -e "^Unix file = $APP, .*copied into loader" -e "^Unix file = $APP, .*overwrote same name file in loader" "$GVX_HOME/logs/install.log" 2>/dev/null)
 stop_session
 [ "$(cat "$stamp")" = "$B" ] || fail "fixval did not run for $B (fixval.stamp: $(cat "$stamp"))"
 tail -n +$((fsl + 1)) "$GVX_HOME/logs/fileservice.log" | grep -q "Can't find init script" &&
