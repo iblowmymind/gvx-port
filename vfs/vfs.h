@@ -155,6 +155,9 @@ int vfs_chown(struct vfs *v, const char *path, uint32_t uid, uint32_t gid, int f
 int vfs_utimes(struct vfs *v, const char *path, int64_t atime, int64_t mtime);
 int vfs_truncate(struct vfs *v, const char *path, off_t len);
 int vfs_mkfifo(struct vfs *v, const char *path, mode_t mode);
+/* the host file name for a new name the caller creates itself (a socket's bind): an
+   existing upper or host file's name, or a fresh one in the parent's upper */
+int vfs_newname(struct vfs *v, const char *path, char *host, size_t n);
 
 /* directories: entries of the merged view, "." and ".." first */
 struct vfs_dir;

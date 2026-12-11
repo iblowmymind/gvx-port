@@ -51,6 +51,15 @@ int gvx_exec_resolve(struct vfs *v, const struct gvx_layout *L, const char *path
    entries including the NULL; strings point into argv, x or static storage.
    Returns the number of arguments, or -1 (E2BIG). */
 int gvx_exec_argv(const struct gvx_exec *x, char *const argv[], char **out, int max);
+/* Execute a guest program as execve(2) does (returns only on failure, with errno):
+   resolve; on a cache miss translate into the install's cache (python3 and the release's
+   port-services/translator; GVX_CACHE_STRICT=1 makes a miss ENOEXEC); the environment gets
+   the session's settings, GVX_CWD, and for host programs LD_PRELOAD with the shell bridge
+   ($GVX_BRIDGE or the release's port-services/lib/gvxbridge.so), which the others lose;
+   host programs start in the host directory of the guest's working directory.
+   /bin/pwd prints the working directory and exits.  log may be NULL. */
+int gvx_exec_run(struct vfs *v, const struct gvx_layout *L, const char *path, char *const argv[], char *const envp[],
+                 void (*log)(const char *));
 /* the host interpreter for GVX_INTERP_* */
 const char *gvx_exec_host_interp(int interp);
 /* classify a file's first bytes: 'n' host-native executable, 's' SPARC executable,

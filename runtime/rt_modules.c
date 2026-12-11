@@ -15,6 +15,7 @@
  */
 #include "host.h"
 #include "rt.h"
+#include "layout.h"
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -109,11 +110,29 @@ static size_t elf_extent(const uint8_t *d, size_t avail)
     return end;
 }
 
-static const char *cache_dir(void)
+/* The native code of modules: <key>.so in the release's cache (native-cache/modules),
+   then in the install's own (data/port-services/native-cache/modules), where the modules
+   translated on first use go.  Without a session: $GVX_MODCACHE, or
+   /opt/XSoft/GVX/native. */
+static const char *module_dir(int local)
 {
+    static char b[2][4096];
     const char *d = getenv("GVX_MODCACHE");
-    static char b[4096];
-    return d && *d ? d : rt_hpath("/opt/XSoft/GVX/native", b, sizeof b);
+    if (d && *d) return d;
+    if (!rt_layout) return "/opt/XSoft/GVX/native";
+    if (!b[local][0]) {
+        if (local) gvx_layout_path(rt_layout, rt_layout->data, "port-services/native-cache/modules", b[1], sizeof b[1]);
+        else gvx_layout_path(rt_layout, rt_layout->release, "native-cache/modules", b[0], sizeof b[0]);
+    }
+    return b[local];
+}
+/* the .so of a module (the first cache that has it; else where a translation goes) */
+static const char *module_so(const char *key, char *so, size_t n)
+{
+    snprintf(so, n, "%s/%s.so", module_dir(0), key);
+    if (!access(so, R_OK)) return so;
+    snprintf(so, n, "%s/%s.so", module_dir(1), key);
+    return so;
 }
 
 /* ------------------------------------------------------------------ registry (shared by VPs) */
@@ -121,7 +140,12 @@ static char reg_path[256];
 static off_t reg_seen;
 static void reg_init(void)
 {
-    if (!reg_path[0]) snprintf(reg_path, sizeof reg_path, "/tmp/.gvxmods.%d", (int)getpgrp());
+    if (!reg_path[0]) {
+        char rel[64], fb[64];
+        snprintf(rel, sizeof rel, "mods/gvxmods.%d", (int)getpgrp());
+        snprintf(fb, sizeof fb, ".gvxmods.%d", (int)getpgrp());
+        rt_run_path(rel, fb, reg_path, sizeof reg_path);
+    }
 }
 
 struct loaded { char key[40]; void *h; const struct rt_modinfo *mi; uint32_t bases[256]; int inuse; };
@@ -130,8 +154,8 @@ static int nmods, amods;
 
 static const struct rt_modinfo *open_module(const char *key, const uint32_t *bases, int nsec, int *made_new)
 {
-    char so[512];
-    snprintf(so, sizeof so, "%s/%s.so", cache_dir(), key);
+    char so[4200];
+    module_so(key, so, sizeof so);
     /* the same module loaded again at other addresses needs its own copy of MODSEC */
     for (int i = 0; i < nmods; i++) {
         if (strcmp(mods[i].key, key)) continue;
@@ -139,9 +163,12 @@ static const struct rt_modinfo *open_module(const char *key, const uint32_t *bas
     }
     int dup = 0;
     for (int i = 0; i < nmods; i++) if (!strcmp(mods[i].key, key)) dup++;
-    char path[600];
+    char path[4400];
     if (dup) {
-        snprintf(path, sizeof path, "/tmp/.gvxmod-%d-%s-%d.so", (int)getpid(), key, dup);
+        char rel[128], fb[128];
+        snprintf(rel, sizeof rel, "mods/gvxmod-%d-%s-%d.so", (int)getpid(), key, dup);
+        snprintf(fb, sizeof fb, ".gvxmod-%d-%s-%d.so", (int)getpid(), key, dup);
+        rt_run_path(rel, fb, path, sizeof path);
         /* (copied here, not with system("cp"): PCR's SIGCHLD handler can reap the child
            first, and system() then fails with ECHILD) */
         int in = open(so, O_RDONLY), out = in < 0 ? -1 : open(path, O_WRONLY | O_CREAT | O_TRUNC, 0700);
@@ -267,10 +294,18 @@ static int translate_module(const char *elfpath, long off, size_t size, const ch
 {
     const char *tool = getenv("GVX_MODPORT");
     static char tb[4096];
-    if (!tool || !*tool) tool = rt_hpath("/opt/XSoft/GVX/native/modport", tb, sizeof tb);
+    if ((!tool || !*tool) && rt_layout) tool = gvx_layout_path(rt_layout, rt_layout->release, "port-services/bin/modport", tb, sizeof tb);
+    if (!tool || !*tool) tool = "/opt/XSoft/GVX/native/modport";
+    const char *strict = getenv("GVX_CACHE_STRICT");
+    if (strict && *strict == '1') { rt_log("module %s: not in the native cache and GVX_CACHE_STRICT=1", key); return -1; }
     if (access(tool, X_OK)) { rt_log("module %s: not translated and no translator at %s", key, tool); return -1; }
-    char out[512];
-    snprintf(out, sizeof out, "%s/%s.so", cache_dir(), key);
+    char out[4200];
+    snprintf(out, sizeof out, "%s/%s.so", module_dir(1), key);
+    {   /* the cache directory */
+        char d[4200];
+        snprintf(d, sizeof d, "%s/x", module_dir(1));
+        for (char *q = d + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(d, 0755); *q = '/'; }
+    }
     rt_log("module %s: translating %s (offset %ld, %zu bytes) -> %s", key, elfpath, off, size, out);
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -303,10 +338,11 @@ int rt_module_register_image(const uint8_t *img, size_t n, const uint32_t *bases
 {
     char key[40];
     snprintf(key, sizeof key, "%016llx-%zx", (unsigned long long)fnv64(img, n), n);
-    char so[512];
-    snprintf(so, sizeof so, "%s/%s.so", cache_dir(), key);
+    char so[4200];
+    module_so(key, so, sizeof so);
     if (access(so, R_OK)) {
-        char tmp[] = "/tmp/.gvxmodimg-XXXXXX";
+        char tmp[4200];
+        rt_run_path("mods/gvxmodimg-XXXXXX", ".gvxmodimg-XXXXXX", tmp, sizeof tmp);
         int fd = mkstemp(tmp);
         if (fd < 0) return -1;
         int ok = write(fd, img, n) == (ssize_t)n;
@@ -334,9 +370,10 @@ void rt_hook_il_loaded(CPU *C, uint32_t pc)
     uint32_t fname = LD32(ilfe + 8), foff = LD32(ilfe + 0xc), fsize = LD32(ilfe + 0x14);
     int nsec = LDU16(ehdr + 0x30);
     if (nsec > 256) nsec = 256;
-    char pb[4096];
     const char *gpath = fname ? (const char *)G2H(fname) : "?";
-    const char *hpath = rt_path(fname, pb, sizeof pb);
+    char hb[4096];
+    const char *hpath = rt_fs_host(gpath, 0, hb, sizeof hb);
+    if (!hpath) { rt_log("module load: %s: %s", gpath, strerror(errno)); return; }
     uint32_t bases[256] = {0}, sizes[256] = {0};
     uint8_t ex[256] = {0};
     for (int i = 0; i < nsec; i++) {
@@ -347,7 +384,9 @@ void rt_hook_il_loaded(CPU *C, uint32_t pc)
         bases[i] = (flags & 2) ? LD32(secs + 8 * i) : 0;
     }
     /* identify the module by its bytes */
-    int fd = open(hpath, O_RDONLY);
+    rt_nofile_lift(1);
+    int fd = open(hpath, O_RDONLY | O_CLOEXEC);
+    rt_nofile_lift(0);
     if (fd < 0) { rt_log("module load: cannot open %s: %s", hpath, strerror(errno)); return; }
     struct stat st;
     fstat(fd, &st);
@@ -361,8 +400,8 @@ void rt_hook_il_loaded(CPU *C, uint32_t pc)
     char key[40];
     snprintf(key, sizeof key, "%016llx-%zx", (unsigned long long)fnv64(d, n), n);
     free(d);
-    char so[512];
-    snprintf(so, sizeof so, "%s/%s.so", cache_dir(), key);
+    char so[4200];
+    module_so(key, so, sizeof so);
     if (access(so, R_OK) && translate_module(hpath, foff, n, key)) {
         rt_log("module load: NO NATIVE CODE for %s (%s); calls into it will fail", gpath, key);
         return;

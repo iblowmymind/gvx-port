@@ -7,6 +7,9 @@
 #include "host.h"
 #include "rt_nofile.h"
 #include "rt.h"
+#include "rt_fs.h"
+#include "layout.h"
+#include "accounts.h"
 #include <net/if.h>
 #include <netinet/in.h>
 #include <stdlib.h>
@@ -420,255 +423,15 @@ int linux2sol_errno(int e)
     }
 }
 
-/* ------------------------------------------------------------------ paths */
-static const char *groot;
-/* the Solaris directories a relocatable install provides (inside the install root) */
-static const char *const install_roots[] = {
-    "/opt/XSoft", "/XSoft", "/xws", "/online", "/nal", "/wfw", "/usr/openwin", "/usr/local/sunos", "/kernel/drv",
-    /* the XNS File Service (SDS fsCell: the BS5800 Courier server) */
-    "/scsx", "/export/scsx", "/XNSfileServers", "/export/XNSfileServers",
-    /* the Solaris commands tools/activate.sh emulates with shims in the install root
-       (GlobalView itself runs "eval /usr/sbin/swap -s"); single files, not directories:
-       the host's /usr/sbin stays the host's.  Same list as tools/relocate.py ROOTS. */
-    "/usr/sbin/swap", "/usr/sbin/psrinfo", "/usr/sbin/autopush",
-};
-/* The GVX root overlay (GVX_ROOT, a relocatable install): a Solaris path that exists in
-   the install root is used from there, so /opt/XSoft, /xws, /etc/passwd ... need not exist on
-   the host.  /dev, /proc and /tmp are always the host's. */
-static const char *overlay(const char *p, char *buf, size_t n)
-{
-    if (!groot || p[0] != '/') return p;
-    if (!strncmp(p, "/dev/", 5) || !strncmp(p, "/proc", 5) || !strncmp(p, "/tmp", 4)) return p;
-    if (!strncmp(p, groot, strlen(groot)) && (p[strlen(groot)] == '/' || !p[strlen(groot)])) return p;
-    snprintf(buf, n, "%s%s", groot, p);
-    struct stat st;
-    if (lstat(buf, &st) == 0) return buf;
-    /* creation in a directory that exists only in the GVX root */
-    char *sl = strrchr(buf, '/');
-    if (sl && sl != buf + strlen(groot)) {
-        *sl = 0;
-        int ok = stat(buf, &st) == 0;
-        *sl = '/';
-        if (ok) {
-            char hp[4096];
-            snprintf(hp, sizeof hp, "%.*s", (int)(strrchr(p, '/') - p), p);
-            if (hp[0] && stat(hp, &st) != 0) return buf;
-        }
-    }
-    return p;
-}
-
 /* ------------------------------------------------------------------ accounts */
-/* GlobalView's account database (/etc/passwd, /etc/group) is synthesized, the same in
-   every GVX process: a fixed Solaris 2.6 / GlobalView set (root, the system accounts,
-   xwssysu/xwssysg: the XWS special user and group gvx.initiator requires, xnsadm: the
-   File Service's administrator, /etc/perms/bs5800) plus the
-   invoking host user and primary group.  The host's own databases are not consulted
-   (macOS keeps its accounts in Open Directory; a Linux host has no xwssysu).  The host
-   user's entries replace fixed ones with the same name or number (macOS: staff = 20). */
-static const char *const fixed_passwd[] = {
-    "root:x:0:1:Super-User:/:/sbin/sh",
-    "daemon:x:1:1::/:",
-    "bin:x:2:2::/usr/bin:",
-    "sys:x:3:3::/:",
-    "adm:x:4:4:Admin:/var/adm:",
-    "lp:x:71:8:Line Printer Admin:/usr/spool/lp:",
-    "uucp:x:5:5:uucp Admin:/usr/lib/uucp:",
-    "nuucp:x:9:9:uucp Admin:/var/spool/uucppublic:/usr/lib/uucp/uucico",
-    "listen:x:37:4:Network Admin:/usr/net/nls:",
-    "nobody:x:60001:60001:Nobody:/:",
-    "noaccess:x:60002:60002:No Access User:/:",
-    "nobody4:x:65534:65534:SunOS 4.x Nobody:/:",
-    "xwssysu:x:26784:26784:GVX_User:/tmp:/bin/csh",
-    "xnsadm:x:580:580:XNS File Service administrator:/scsx/bs5800:/bin/csh",   /* SDS File Service */
-};
-static const char *const fixed_group[] = {
-    "root::0:root", "other::1:", "bin::2:root,bin,daemon", "sys::3:root,bin,sys,adm",
-    "adm::4:root,adm,daemon", "uucp::5:root,uucp", "mail::6:root", "tty::7:root,tty,adm",
-    "lp::8:root,lp,adm", "nuucp::9:root,nuucp", "staff::10:", "daemon::12:root,daemon",
-    "sysadmin::14:", "nobody::60001:", "noaccess::60002:", "nogroup::65534:", "xwssysg::26784:", "xnsadm::580:xnsadm",
-};
-static char acct_passwd[4096], acct_group[4096];
-static int field_eq(const char *line, int idx, const char *v)
+/* GlobalView's account database (vfs/accounts.h): in a session gvxctl writes it into the
+   generated layer as /etc/passwd and /etc/group; getpwnam() and friends answer from it */
+const char *rt_accounts(int group)
 {
-    for (int i = 0; i < idx && line; i++) { line = strchr(line, ':'); if (line) line++; }
-    if (!line) return 0;
-    size_t l = strcspn(line, ":");
-    return strlen(v) == l && !strncmp(line, v, l);
+    static char db[2][4096];
+    if (!db[group][0] && gvx_accounts(group, getuid(), getgid(), NULL, db[group], sizeof db[group]) < 0) db[group][0] = 0;
+    return db[group];
 }
-static void acct_build(void)
-{
-    if (acct_passwd[0]) return;
-    uid_t uid = getuid(); gid_t gid = getgid();
-    char uname[64], gname[64], us[16], gs[16], home[512];
-    struct passwd *pw = getpwuid(uid);
-    struct group *gr = getgrgid(gid);
-    snprintf(uname, sizeof uname, "%s", pw && pw->pw_name && *pw->pw_name ? pw->pw_name : "user");
-    snprintf(gname, sizeof gname, "%s", gr && gr->gr_name && *gr->gr_name ? gr->gr_name : "users");
-    if (uid != 0 && !strcmp(uname, "root")) snprintf(uname, sizeof uname, "user%u", (unsigned)uid);
-    const char *h = getenv("HOME");
-    snprintf(home, sizeof home, "%s", h && *h ? h : pw && pw->pw_dir ? pw->pw_dir : "/tmp");
-    snprintf(us, sizeof us, "%u", (unsigned)uid); snprintf(gs, sizeof gs, "%u", (unsigned)gid);
-    size_t o = 0;
-    for (unsigned i = 0; i < sizeof fixed_passwd / sizeof *fixed_passwd; i++) {
-        const char *l = fixed_passwd[i];
-        if (field_eq(l, 0, uname) || field_eq(l, 2, us)) continue;
-        o += snprintf(acct_passwd + o, sizeof acct_passwd - o, "%s\n", l);
-    }
-    snprintf(acct_passwd + o, sizeof acct_passwd - o, "%s:x:%s:%s:GlobalView user:%s:/bin/csh\n", uname, us, gs, home);
-    o = 0;
-    for (unsigned i = 0; i < sizeof fixed_group / sizeof *fixed_group; i++) {
-        const char *l = fixed_group[i];
-        if (field_eq(l, 0, gname) || field_eq(l, 2, gs)) continue;
-        o += snprintf(acct_group + o, sizeof acct_group - o, "%s\n", l);
-    }
-    snprintf(acct_group + o, sizeof acct_group - o, "%s::%s:%s\n", gname, gs, uname);
-}
-const char *rt_accounts(int group) { acct_build(); return group ? acct_group : acct_passwd; }
-/* the database as a file (for programs that read /etc/passwd themselves): kept per host
-   user in the temporary directory, rewritten when its content differs */
-static const char *acct_file(int group)
-{
-    static char path[2][512];
-    if (path[group][0]) return path[group];
-    const char *data = rt_accounts(group);
-    const char *td = getenv("TMPDIR");
-    char dir[400];
-    snprintf(dir, sizeof dir, "%s/.gvx-accounts-%u", td && *td ? td : "/tmp", (unsigned)getuid());
-    mkdir(dir, 0755);
-    snprintf(path[group], sizeof path[group], "%s/%s", dir, group ? "group" : "passwd");
-    char old[4096];
-    int fd = open(path[group], O_RDONLY);
-    ssize_t r = fd >= 0 ? read(fd, old, sizeof old - 1) : -1;
-    if (fd >= 0) close(fd);
-    if (r < 0 || (size_t)r != strlen(data) || memcmp(old, data, (size_t)r)) {
-        char tmp[600];
-        snprintf(tmp, sizeof tmp, "%s.%d", path[group], (int)getpid());
-        fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0) {
-            if (write(fd, data, strlen(data)) < 0) { /* reported by the reader */ }
-            close(fd);
-            rename(tmp, path[group]);
-        }
-    }
-    return path[group];
-}
-
-/* Programs that check other programs' integrity (the XNS File Service's fixval and VCS
-   compare each file with the checksum and time in its "#VCS" verifier) must see the SPARC
-   originals, not their native translations: under the Solaris directories listed in
-   $GVX_READ_ORIGINALS (':'-separated), a translated program opened (for reading or
-   writing: fixval writes the installed verifiers into the files it checks) or stat'ed is
-   its original (ROOT/.sparc-originals, kept by tools/port.py); it still runs natively. */
-const char *rt_original_for_read(const char *hp, char *buf, size_t n)
-{
-    /* the prefixes, resolved once to real host paths (a prefix may be a Solaris path
-       or a host path inside the install root, and may go through symbolic links:
-       /scsx -> /opt/XSoft/SDS/scsx) */
-    static char *res[8]; static int nres = -1; static char rg[PATH_MAX];
-    if (nres < 0) {
-        nres = 0;
-        const char *pref = getenv("GVX_READ_ORIGINALS");
-        if (pref && *pref && groot && realpath(groot, rg)) {
-            size_t gl = strlen(rg);
-            for (const char *q = pref; *q && nres < 8;) {
-                size_t l = strcspn(q, ":");
-                char t[PATH_MAX], r[PATH_MAX];
-                if (l > gl && !strncmp(q, rg, gl) && q[gl] == '/')
-                    snprintf(t, sizeof t, "%.*s", (int)l, q);
-                else
-                    snprintf(t, sizeof t, "%s%.*s", rg, (int)l, q);
-                if (l && realpath(t, r) && !strncmp(r, rg, gl) && r[gl] == '/')
-                    res[nres++] = strdup(r);
-                q += l; if (*q) q++;
-            }
-        }
-    }
-    if (!nres) return hp;
-    char rp[PATH_MAX];
-    if (!realpath(hp, rp)) return hp;
-    size_t gl = strlen(rg);
-    for (int i = 0; i < nres; i++) {
-        size_t l = strlen(res[i]);
-        if (!strncmp(rp, res[i], l) && (rp[l] == '/' || !rp[l])) {
-            struct stat st;
-            snprintf(buf, n, "%s/.sparc-originals%s", rg, rp + gl);
-            if (stat(buf, &st) == 0 && S_ISREG(st.st_mode)) return buf;
-            return hp;
-        }
-    }
-    return hp;
-}
-
-/* Names that differ only in case (the File Service has StopService and stopservice in
-   one directory) cannot both exist on a case-insensitive host file system (macOS): the
-   one that lost its place is kept as DIR/.gvx-case/NAME. */
-static const char *case_alias(const char *hp, char *buf, size_t n)
-{
-#ifdef __APPLE__
-    char t[PATH_MAX];
-    const char *b = strrchr(hp, '/');
-    struct stat st;
-    if (b) snprintf(t, sizeof t, "%.*s/.gvx-case/%s", (int)(b - hp), hp, b + 1);
-    else snprintf(t, sizeof t, ".gvx-case/%s", hp);
-    if (lstat(t, &st) == 0) {
-        /* the lookup above ignores case too: take the entry only if it is spelled NAME */
-        char *e = strrchr(t, '/');
-        DIR *d;
-        struct dirent *de;
-        int hit = 0;
-        *e = 0;
-        if ((d = opendir(t))) {
-            while (!hit && (de = readdir(d))) hit = !strcmp(de->d_name, e + 1);
-            closedir(d);
-        }
-        *e = '/';
-        if (hit) { snprintf(buf, n, "%s", t); return buf; }
-    }
-#else
-    (void)buf; (void)n;
-#endif
-    return hp;
-}
-
-/* a Solaris path (host string) -> the host path to use */
-const char *rt_hpath(const char *p, char *buf, size_t n)
-{
-    if (!strcmp(p, "/etc/passwd")) return acct_file(0);
-    if (!strcmp(p, "/etc/group")) return acct_file(1);
-    /* Solaris file locations that differ on the host */
-    static const struct { const char *sol, *lin; } remap[] = {
-        {"/usr/share/lib/zoneinfo/", "/usr/share/zoneinfo/"},
-        {"/usr/lib/locale/", "/usr/share/i18n/locales/"},
-        /* the Solaris static archives PCR searches for symbols a module needs and
-           GVXPackage does not define (tools/mksunlib.py) */
-        {"/lib/libc.a", "/opt/XSoft/GVX/native/sunlib/libc.a"},
-        {"/usr/lib/libc.a", "/opt/XSoft/GVX/native/sunlib/libc.a"},
-        {"/usr/lib/libm.a", "/opt/XSoft/GVX/native/sunlib/libm.a"},
-        {"/usr/ccs/lib/libm.a", "/opt/XSoft/GVX/native/sunlib/libm.a"},
-        /* UNIX Printing: the Solaris LP print service GlobalView talks to is played by
-           tools/gvx-lp.py (lp) and a printer list kept in step with the host's printers */
-        {"/usr/bin/lp", "/opt/XSoft/GVX/native/lp"},
-        {"/etc/lp/printers/", "/opt/XSoft/GVX/lp/printers/"},
-        {"/var/spool/lp/system/pstatus", "/opt/XSoft/GVX/lp/pstatus"},
-    };
-    for (unsigned i = 0; i < sizeof remap / sizeof remap[0]; i++) {
-        size_t l = strlen(remap[i].sol);
-        if (!strncmp(p, remap[i].sol, l)) {
-            char t[4096];
-            snprintf(t, sizeof t, "%s%s", remap[i].lin, p + l);
-            const char *r = overlay(t, buf, n);
-            struct stat st;
-            if (stat(r, &st) == 0) {
-                if (r == t) { snprintf(buf, n, "%s", t); return buf; }
-                return r;
-            }
-        }
-    }
-    return case_alias(overlay(p, buf, n), buf, n);
-}
-
-const char *rt_path(uint32_t gp, char *buf, size_t n) { return rt_hpath(gstr(gp), buf, n); }
 
 uint32_t rt_nofile_cur = SOL_NOFILE_CUR;
 
@@ -692,21 +455,8 @@ void rt_nofile_lift(int on)
     rt_nofile_lift_impl(&depth, on, rt_nofile_cur, RT_RESERVED_FD);
 }
 
-#define PATH(i) rt_path(A(i), pbuf##i, sizeof pbuf##i)
-
-/* Programs exec'ed by the guest: /bin/sh must behave like the Solaris Bourne shell */
-const char *rt_sol_exec_path(const char *p)
-{
-    static char b1[4096], b2[4096];
-    const char *solsh = rt_hpath("/usr/local/sunos/bin/sh", b1, sizeof b1);
-    if (!strcmp(p, "/bin/sh") || !strcmp(p, "/sbin/sh") || !strcmp(p, "/usr/bin/sh"))
-        if (access(solsh, X_OK) == 0) return solsh;
-    /* date(1): xnstime -s sets the clock from the XNS time service with it; the wrapper
-       accepts the Solaris argument forms but leaves the host clock alone */
-    const char *soldate = rt_hpath("/usr/local/sunos/bin/date", b2, sizeof b2);
-    if ((!strcmp(p, "/bin/date") || !strcmp(p, "/usr/bin/date")) && access(soldate, X_OK) == 0) return soldate;
-    return p;
-}
+/* a guest path argument */
+#define GP(i) gstr(A(i))
 
 /* The guest's own executable is the original SPARC ELF (embedded in this binary):
  * PCR's incremental loader reads its symbol table from argv[0]. */
@@ -789,14 +539,18 @@ static int open_self_image(void)
 #define MAXFD 1024
 static uint8_t fd_is_pipe[MAXFD];
 static uint32_t fd_sockflags[MAXFD];   /* Solaris private SOL_SOCKET 0x2000 state */
-static void fd_copy(int from, int to) { if (from >= 0 && from < MAXFD && to >= 0 && to < MAXFD) { fd_is_pipe[to] = fd_is_pipe[from]; fd_sockflags[to] = fd_sockflags[from]; } }
+static void fd_copy(int from, int to)
+{
+    if (from >= 0 && from < MAXFD && to >= 0 && to < MAXFD) { fd_is_pipe[to] = fd_is_pipe[from]; fd_sockflags[to] = fd_sockflags[from]; }
+    rt_fs_fd_dup(from, to);
+}
 static uint8_t fd_is_printer[MAXFD];
 static void fd_clear(int fd) { if (fd >= 0 && fd < MAXFD) { fd_is_pipe[fd] = 0; fd_sockflags[fd] = 0; fd_is_printer[fd] = 0; } }
 
 /* The Sun parallel port (/dev/bpp0, /dev/ecpp0) that GlobalView's Local Printing drives
    (the HP LaserJet print manager writes PCL to it): the virtual printer.  Output goes to
-   the FIFO that tools/gvx-printd.py reads ($GVX_PRINTER_DEV, default
-   /tmp/.gvx-printer/bpp0); when no daemon is listening, to a spool file next to it, which
+   the FIFO that tools/gvx-printd.py reads ($GVX_PRINTER_DEV, default the session's
+   run/printer/bpp0); when no daemon is listening, to a spool file next to it, which
    gvx-printd renders when it starts.  The port's ioctls answer as a ready printer. */
 static int is_printer_port(const char *p)
 {
@@ -805,8 +559,8 @@ static int is_printer_port(const char *p)
 static int open_printer(void)
 {
     const char *dev = getenv("GVX_PRINTER_DEV");
-    char def[256], dir[256];
-    if (!dev || !*dev) dev = "/tmp/.gvx-printer/bpp0";
+    char def[4096], dir[4096], rb[4096];
+    if (!dev || !*dev) dev = rt_run_path("printer/bpp0", ".gvx-printer/bpp0", rb, sizeof rb);
     snprintf(def, sizeof def, "%s", dev);
     snprintf(dir, sizeof dir, "%s", dev);
     char *sl = strrchr(dir, '/');
@@ -816,7 +570,7 @@ static int open_printer(void)
     if (fd >= 0) {
         fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
     } else {
-        char sp[512];
+        char sp[4200];
         snprintf(sp, sizeof sp, "%s/spool-%ld-%d.pcl", dir, (long)time(NULL), (int)getpid());
         fd = open(sp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         rt_log("printer: no gvx-printd on %s; spooling to %s", def, sp);
@@ -961,6 +715,17 @@ static long dir_snapshot_read(int fd, char *hb, size_t lim, off_t *posp)
         nr += rl;
     }
     return nr;
+}
+
+/* the host file system a guest path is on (statvfs, statfs): its file's, or for a name
+   that does not exist the install's */
+static const char *fs_of(const char *p, char *b, size_t n)
+{
+    const char *h = rt_fs_host(p, 0, b, n);
+    if (h && (!rt_vfs || access(h, F_OK) == 0)) return h;
+    if (!rt_vfs) return p;
+    snprintf(b, n, "%s", rt_layout->data);
+    return b;
 }
 
 static void put_statvfs(uint32_t a, struct statvfs *v)
@@ -1199,18 +964,21 @@ static void vcred_init(void)
     vc_ruid = getuid(); vc_euid = vc_suid = 0;
     vc_rgid = getgid(); vc_egid = vc_sgid = 0;
 }
-static int vc_setuid(uint32_t u, int eff_only)
+static int vc_setuid_(uint32_t u, int eff_only)
 {
     if (vc_euid == 0 && !eff_only) { vc_ruid = vc_euid = vc_suid = u; return 0; }
     if (vc_euid == 0 || u == vc_ruid || u == vc_suid) { vc_euid = u; return 0; }
     errno = EPERM; return -1;
 }
-static int vc_setgid(uint32_t g, int eff_only)
+static int vc_setgid_(uint32_t g, int eff_only)
 {
     if (vc_euid == 0 && !eff_only) { vc_rgid = vc_egid = vc_sgid = g; return 0; }
     if (vc_euid == 0 || g == vc_rgid || g == vc_sgid) { vc_egid = g; return 0; }
     errno = EPERM; return -1;
 }
+/* (the files the guest creates get its effective ids) */
+static int vc_setuid(uint32_t u, int eff_only) { int r = vc_setuid_(u, eff_only); rt_fs_set_creds(vc_euid, vc_egid); return r; }
+static int vc_setgid(uint32_t g, int eff_only) { int r = vc_setgid_(g, eff_only); rt_fs_set_creds(vc_euid, vc_egid); return r; }
 int rt_seteuid(uint32_t u) { return vc_on ? vc_setuid(u, 1) : rt_priv_ok(seteuid(u)); }
 int rt_setegid(uint32_t g) { return vc_on ? vc_setgid(g, 1) : rt_priv_ok(setegid(g)); }
 
@@ -1220,106 +988,48 @@ int rt_priv_ok(int r)
     return r;
 }
 
-/* SPARC (big-endian, 32-bit) ELF executable? */
-int rt_is_sparc_elf(const char *p)
-{
-    unsigned char h[20];
-    int fd = open(p, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
-    ssize_t r = read(fd, h, sizeof h);
-    close(fd);
-    return r == (ssize_t)sizeof h && !memcmp(h, "\177ELF\1\2", 6) && h[16] == 0 && h[17] == 2 && h[18] == 0 && h[19] == 2;
-}
-
-/* Rewrite a command line a host shell will run (sh -c "...", or PATH=...):
-   - GlobalView's UNIX Printing runs the Solaris LP commands ("LC_ALL=C;export LC_ALL;
-     /usr/bin/lp -c -d <printer> <file>", "lpstat -o", "/usr/bin/cancel <id>"): the host
-     shell would find the host's, so they become the native shims (tools/gvx-lp.py);
-   - in a relocatable install (GVX_ROOT) the Solaris directories the install provides
-     (/opt/XSoft, /xws, /usr/openwin, /usr/local/sunos ...) do not exist on the host: they
-     are prefixed with the install root.
+/* Rewrite a command line a host shell will run (sh -c "..."): GlobalView's UNIX Printing
+   runs the Solaris LP commands ("LC_ALL=C;export LC_ALL;/usr/bin/lp -c -d <printer>
+   <file>", "lpstat -o", "/usr/bin/cancel <id>"); the host shell would find the host's, so
+   they become the session's shims (port-services/bin, tools/gvx-lp.py).
    Returns 1 if out differs from in. */
 int rt_rewrite_cmd(const char *in, char *out, size_t n)
 {
     static const struct { const char *sol, *nat; } cmds[] = {
-        {"/usr/bin/lp ", "/opt/XSoft/GVX/native/lp"},
-        {"/usr/bin/cancel ", "/opt/XSoft/GVX/native/cancel"},
-        {"lpstat ", "/opt/XSoft/GVX/native/lpstat"},
+        {"/usr/bin/lp ", "lp"}, {"/usr/bin/cancel ", "cancel"}, {"lpstat ", "lpstat"},
     };
-    const char *const *roots = install_roots;
-    const unsigned nroots = sizeof install_roots / sizeof *install_roots;
+    if (!rt_layout) return 0;
     const char *src = in;
     char *o = out, *end = out + n - 256;
+    int changed = 0;
     while (*src && o < end) {
         int bound = src == in || strchr(" ;|&(`'\"=:", src[-1]);
         int hit = 0;
         for (unsigned k = 0; bound && k < sizeof cmds / sizeof cmds[0]; k++) {
             size_t l = strlen(cmds[k].sol);
-            char nb[4096];
-            const char *nat = rt_hpath(cmds[k].nat, nb, sizeof nb);
+            char rel[64], nb[4096];
+            snprintf(rel, sizeof rel, "port-services/bin/%s", cmds[k].nat);
+            const char *nat = gvx_layout_path(rt_layout, rt_layout->release, rel, nb, sizeof nb);
             if (!strncmp(src, cmds[k].sol, l) && access(nat, X_OK) == 0) {
                 o += snprintf(o, end - o, "%s ", nat);
-                src += l; hit = 1; break;
+                src += l; hit = 1; changed = 1; break;
             }
-        }
-        for (unsigned k = 0; !hit && bound && groot && k < nroots; k++) {
-            size_t l = strlen(roots[k]);
-            if (strncmp(src, roots[k], l) || (src[l] && src[l] != '/' && !strchr(" ;|&)`'\":", src[l]))) continue;
-            struct stat st;
-            char gb[4096];
-            snprintf(gb, sizeof gb, "%s%s", groot, roots[k]);
-            /* the install's copy wins, as in the overlay: a host directory of the same
-               name (left by an old system-mode activation) must not shadow it */
-            if (stat(gb, &st) != 0) continue;
-            o += snprintf(o, end - o, "%s", groot);
-            /* copy the root itself; the rest follows character by character */
-            memcpy(o, src, l); o += l; src += l; hit = 1;
         }
         if (!hit) *o++ = *src++;
     }
     *o = 0;
-    return strcmp(in, out) != 0;
+    return changed && strcmp(in, out) != 0;
 }
 
-/* The inverse, for the environment a translated program starts with: in a relocatable
-   install the launch scripts (run by the host shell) set variables such as XWS_TOPDIR to
-   host paths inside the install root; the program gets the Solaris paths back (the overlay
-   finds them), as on a Solaris installation.  GlobalView keeps some of these paths in
-   fixed-size strings: XWS_TOPDIR + "/system/printing/printingVol" must fit.  The runtime's
-   own variables (GVX_*) keep host paths. */
-int rt_unrelocate_env(const char *in, char *out, size_t n)
-{
-    const char *const *roots = install_roots;
-    const unsigned nroots = sizeof install_roots / sizeof *install_roots;
-    if (!groot || !*groot || !strncmp(in, "GVX_", 4) || strlen(in) >= n) return 0;
-    size_t gl = strlen(groot);
-    const char *src = in;
-    char *o = out;
-    while (*src) {
-        if (!strncmp(src, groot, gl)) {
-            for (unsigned k = 0; k < nroots; k++) {
-                size_t l = strlen(roots[k]);
-                if (!strncmp(src + gl, roots[k], l) && (!src[gl + l] || src[gl + l] == '/' || strchr(" ;:", src[gl + l]))) {
-                    src += gl;   /* drop the install root; the Solaris path follows */
-                    break;
-                }
-            }
-        }
-        *o++ = *src++;
-    }
-    *o = 0;
-    return strcmp(in, out) != 0;
-}
-
-/* SysV shared memory as files: on macOS always (RT_FILE_SHM), elsewhere with
-   GVX_FILE_SHM=1 (to test it).  PCR shares its heap and its data segment between its VP
-   processes through SysV segments of up to 32 MB; macOS's SysV limits are a few MB in all,
-   and its shmat() cannot map into the guest window.
+/* SysV shared memory as files, on every host.  PCR shares its heap and its data segment
+   between its VP processes through SysV segments of up to 32 MB; macOS's SysV limits are a
+   few MB in all, and its shmat() cannot map into the guest window; and files in the
+   session's run/shm go when the session goes, where SysV segments outlive it.
    PCR attaches its segments back to back on 8 KB boundaries (the data segment at the end
    of its text, say 0xb2a000), so with 16 KB host pages one host page can hold the ends of
    two segments, or of a segment and private memory.  So the segments of a session live
    in one file, the arena, at the offsets of their guest addresses
-   ($TMPDIR/.gvx-shm.<uid>/arena.<pid>, named by GVX_SHM_ARENA for the session's later
+   (run/shm/arena.<pid>, without a session $TMPDIR/.gvx-shm.<uid>; named by GVX_SHM_ARENA for the session's later
    programs): every process maps a host page of it from the same place, whatever segments
    share it.  A segment's metadata (size, address, the arena it lives in) is its own
    small file there; IPC_RMID removes it, and attached mappings (including those fork()
@@ -1366,22 +1076,14 @@ static int arena_in_use(DIR *d, uint32_t pid)
 static const char *shm_path(int id, char *b, size_t n)
 {
     if (!shm_dir[0]) {
-        const char *t = getenv("TMPDIR");
-        snprintf(shm_dir, sizeof shm_dir, "%s/.gvx-shm.%u", t && *t ? t : "/tmp", (unsigned)getuid());
-        mkdir(shm_dir, 0700);
+        char fb[64], b0[sizeof shm_dir];
+        snprintf(fb, sizeof fb, ".gvx-shm.%u/0", (unsigned)getuid());
+        rt_run_path("shm/0", fb, b0, sizeof b0);
+        *strrchr(b0, '/') = 0;
+        snprintf(shm_dir, sizeof shm_dir, "%s", b0);
     }
     snprintf(b, n, "%s/%d", shm_dir, id);
     return b;
-}
-static int use_file_shm(void)
-{
-#if RT_FILE_SHM
-    return 1;
-#else
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("GVX_FILE_SHM"); on = e && *e == '1'; }
-    return on;
-#endif
 }
 static int shm_arena(void)
 {
@@ -1463,7 +1165,7 @@ static void arena_copy(int fd, uint64_t d, int sfd, uint64_t s, uint32_t n)
         if (pwrite(fd, buf, c, d + k) != (ssize_t)c) rt_log("shared memory arena: write at %#llx: %s", (unsigned long long)(d + k), strerror(errno));
     }
 }
-static long mac_shmsys(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
+static long file_shmsys(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
 {
     char p[600];
     switch (op) {
@@ -1584,56 +1286,35 @@ static long mac_shmsys(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
     errno = EINVAL; return -1;
 }
 
-/* In a shell command, prefix each command word that names a SPARC executable with
-   sparcexec ("sparcexec FILE ARGV0 ARGS...").  Returns 1 if out differs from in. */
-static int sparc_cmd_words(const char *in, char *out, size_t n)
+/* SysV IPC objects the session made: gvxctl removes them when the session ends */
+static void ipc_note(const char *kind, long id)
 {
-    char sxb[4096];
-    const char *sx = rt_hpath("/opt/XSoft/GVX/native/sparcexec", sxb, sizeof sxb);
-    if (access(sx, X_OK)) return 0;
-    const char *src = in;
-    char *o = out, *end = out + n - 64;
-    int at_cmd = 1, changed = 0;
-    while (*src && o < end) {
-        if (at_cmd && (*src == ' ' || *src == '\t')) { *o++ = *src++; continue; }
-        if (at_cmd && *src == '/') {
-            size_t wl = strcspn(src, " \t;|&()<>\n");
-            char w[1024];
-            if (wl < sizeof w) {
-                memcpy(w, src, wl); w[wl] = 0;
-                if (rt_is_sparc_elf(w) && (size_t)(end - o) > strlen(sx) + 2 * wl + 4) {
-                    o += sprintf(o, "%s %s %s", sx, w, w);
-                    src += wl; at_cmd = 0; changed = 1;
-                    continue;
-                }
-            }
-        }
-        at_cmd = strchr(";|&(\n", *src) != NULL;
-        *o++ = *src++;
+    static long seen[64];
+    static int nseen;
+    if (!rt_layout) return;
+    for (int k = 0; k < nseen; k++) if (seen[k] == id) return;
+    if (nseen < 64) seen[nseen++] = id;
+    char p[4096], line[64];
+    rt_run_path("ipc.list", "ipc.list", p, sizeof p);
+    rt_nofile_lift(1);
+    int fd = open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        int l = snprintf(line, sizeof line, "%s %ld\n", kind, id);
+        if (write(fd, line, (size_t)l) != l) { /* best effort */ }
+        close(fd);
     }
-    *o = 0;
-    return changed;
+    rt_nofile_lift(0);
 }
 
-/* Run a program for the guest (execve and the libc exec thunks): the command and
-   environment adjustments a host program needs, then execve.  argv and envp are modified
-   in place (envp needs a free slot).  Returns only on failure. */
+/* Run a program for the guest (execve and the libc exec thunks): the command adjustments a
+   host shell needs, the virtual credentials, then the session's exec dispatch (rt_fs.c).
+   argv and envp are modified in place (envp needs a free slot).  Returns only on failure. */
 int rt_host_exec(const char *p, char **argv, char **envp)
 {
     int i;
-    /* GlobalView's UNIX Printing runs the Solaris LP commands through sh -c
-       ("LC_ALL=C;export LC_ALL;/usr/bin/lp -c -d <printer> <file>", "lpstat -o",
-       "/usr/bin/cancel <id>"): the host shell would find the host's commands, so
-       point them at the native shims (tools/gvx-lp.py) when those are installed */
-    static char shcmd[8192], shcmd2[8192];
-    if (argv[0] && argv[1] && argv[2] && !strcmp(argv[1], "-c") && strlen(argv[2]) < 4096) {
+    static char shcmd[8192];
+    if (argv[0] && argv[1] && argv[2] && !strcmp(argv[1], "-c") && strlen(argv[2]) < 4096)
         if (rt_rewrite_cmd(argv[2], shcmd, sizeof shcmd)) argv[2] = shcmd;
-        /* a SPARC program run by the shell (the font rasterizer GlobalView keeps in its NS
-           volume): through sparcexec, which the host shell does not know about */
-        if (sparc_cmd_words(argv[2], shcmd2, sizeof shcmd2)) {
-            memcpy(shcmd, shcmd2, sizeof shcmd); argv[2] = shcmd;
-        }
-    }
     /* virtual credentials for the new program */
     static char vcenv[96];
     if (vc_on) {
@@ -1641,73 +1322,12 @@ int rt_host_exec(const char *p, char **argv, char **envp)
         for (i = 0; envp[i] && strncmp(envp[i], "GVX_VCRED=", 10); i++) ;
         if (i < 510) { if (!envp[i]) envp[i + 1] = 0; envp[i] = vcenv; }
     }
-    /* the runtime's own settings go on to the new program even when the guest builds the
-       environment itself (the File Service's 58adm starts VCSR with one of its own) */
-    {
-        static const char *const keep[] = {"GVX_ROOT", "GVX_FAKEROOT", "GVX_LOG", "GVX_TRACE", "GVX_READ_ORIGINALS",
-                                           "GVX_XNSK_SOCKET", "GVX_INSTALL_ROOT", "GVX_TEST_PAGESIZE",
-                                           "GVX_SHM_ARENA", "GVX_FILE_SHM", "GVX_WAKE_PIPE"};
-        static char kv[11][2048];
-        int n = 0;
-        while (envp[n]) n++;
-        for (unsigned k = 0; k < sizeof keep / sizeof *keep && n < 500; k++) {
-            const char *v = getenv(keep[k]);
-            size_t l = strlen(keep[k]);
-            if (!v) continue;
-            int have = 0;
-            for (int j = 0; j < n; j++) if (!strncmp(envp[j], keep[k], l) && envp[j][l] == '=') { have = 1; break; }
-            if (have) continue;
-            snprintf(kv[k], sizeof kv[k], "%s=%s", keep[k], v);
-            envp[n++] = kv[k]; envp[n] = 0;
-        }
-    }
-    /* environment and arguments for host programs (XWSScript runs
-       $XWS_TOPDIR/system/bin/GVXPackage): install-root directories the host does not
-       have get the install root (translated programs accept either form) */
-    if (groot) {
-        static char rw[64 * 1024];
-        size_t used = 0;
-        for (int pass = 0; pass < 2; pass++) {
-            char **v = pass ? argv + 1 : envp;
-            for (int k = 0; v[k] && (pass || k < 510); k++) {
-                if (!pass && !strncmp(v[k], "GVX_", 4)) continue;   /* the runtime's own: as they are */
-                size_t l = strlen(v[k]);
-                if (l > 4000 || used + l + 4096 > sizeof rw) continue;
-                if (rt_rewrite_cmd(v[k], rw + used, 4096 + l)) { v[k] = rw + used; used += strlen(rw + used) + 1; }
-            }
-            if (!argv[0]) break;
-        }
-    }
-    /* a SPARC executable (a helper stored in the NS volume): run it through sparcexec,
-       as binfmt_misc does where it is registered */
-    static char sxb[4096];
-    const char *sx = rt_hpath("/opt/XSoft/GVX/native/sparcexec", sxb, sizeof sxb);
-    if (rt_is_sparc_elf(p) && access(sx, X_OK) == 0) {
-        static char *nargv[260];
-        int k = 0;
-        nargv[k++] = (char *)sx; nargv[k++] = (char *)p;
-        for (int j = 0; argv[j] && k < 258; j++) nargv[k++] = argv[j];
-        if (k == 2) nargv[k++] = (char *)p;
-        nargv[k] = 0;
-        if (rt_trace) rt_log("execve(\"%s\") via sparcexec", p);
-        fflush(NULL);
-        execve(sx, nargv, envp);
-        return -1;
-    }
-    if (rt_trace) {
-        char ab[2048]; int o = 0;
-        for (int k = 0; argv[k] && o < 2000; k++) o += snprintf(ab + o, sizeof ab - o, " '%s'", argv[k]);
-        rt_log("execve(\"%s\")%s", p, ab);
-    }
-    fflush(NULL);
-    execve(p, argv, envp);
-    return -1;
+    return rt_fs_exec(p, argv, envp);
 }
 
 uint32_t sol_syscall(CPU *C, uint32_t pc)
 {
     uint32_t n = C->g[1], r0 = 0, r1 = C->w[1];
-    char pbuf0[4096], pbuf1[4096];
     int e = 0, split_retry = 0;
 restart:
     if (rt_trace & TR_SYSCALLS)
@@ -1717,7 +1337,7 @@ restart:
         case 8: case 9: case 10: case 12: case 14: case 15: case 16: case 33: case 59: case 61: case 79:
         case 80: case 89: case 90: case 103: case 134: case 224: {
             char cwd[512];
-            if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "?");
+            if (!rt_fs_getcwd(cwd, sizeof cwd)) strcpy(cwd, "?");
             rt_log("%s(\"%s\"%s%s%s) cwd=%s", scname(n), gstr(A(0)),
                    (n == 9 || n == 89 || n == 134) ? ", \"" : "", (n == 9 || n == 89 || n == 134) ? gstr(A(1)) : "",
                    (n == 9 || n == 89 || n == 134) ? "\"" : "", cwd);
@@ -1735,12 +1355,13 @@ restart:
         if (rt_trace) rt_log("exit(%d)", SA(0));
         rt_sync_shared(0, 0xffffffffu, 0);
         fflush(NULL);
+        rt_fs_exit();
         _exit(SA(0));
     case 2: case 143: case 119: {   /* fork, fork1, vfork */
         fflush(NULL);
         pid_t p = fork();
         if (p < 0) goto err;
-        if (p == 0) { rt_sig_after_fork(); r0 = getppid(); r1 = 1; goto ok2; }
+        if (p == 0) { rt_sig_after_fork(); rt_fs_after_fork(); r0 = getppid(); r1 = 1; goto ok2; }
         r0 = p; r1 = 0; goto ok2;
     }
     case 3:
@@ -1762,29 +1383,32 @@ restart:
             if (xr < 0) { errno = -xr; goto err; }
             RET(xr);
         }
-        const char *p = PATH(0);
+        const char *p = GP(0);
         int fl = sol2linux_oflags(A(1));
         if (is_printer_port(p)) {
             int pr = open_printer();
             if (rt_trace & TR_FILES) rt_log("open(\"%s\") = %d (virtual printer)", p, pr);
             CHK(pr);
         }
-        char ob[4096];
-        p = rt_original_for_read(p, ob, sizeof ob);
-        long r = ((fl & O_ACCMODE) == O_RDONLY && is_self_exe(p)) ? open_self_image()
+        long r = ((fl & O_ACCMODE) == O_RDONLY && !rt_vfs && is_self_exe(p)) ? open_self_image()
                : ((fl & O_ACCMODE) == O_RDONLY && !strcmp(p, "/etc/mnttab")) ? open_mnttab()
-               : open(p, fl, A(2));
+               : rt_fs_open(p, fl, A(2));
         /* Virtual credentials: programs that are setuid root on Solaris open files whose
            mode gives their owner nothing (the File Service's fsadm5 creates the volume
            lock file with an uninitialized mode).  Every file of the install is the host
            user's, so open such a file as root would: with the mode widened for the open. */
         struct stat ost;
-        if (r < 0 && errno == EACCES && vc_on && stat(p, &ost) == 0 && S_ISREG(ost.st_mode) && ost.st_uid == geteuid()
-            && (ost.st_mode & 0600) != 0600 && chmod(p, ost.st_mode | 0600) == 0) {
-            r = open(p, fl & ~(O_CREAT | O_EXCL), 0);
-            int oe = errno;
-            chmod(p, ost.st_mode & 07777);
-            errno = oe;
+        if (r < 0 && errno == EACCES && vc_on && rt_fs_stat(p, &ost, 1) == 0 && S_ISREG(ost.st_mode)) {
+            char hb[4096];
+            const char *hp = rt_fs_host(p, 0, hb, sizeof hb);
+            struct stat hst;
+            if (hp && stat(hp, &hst) == 0 && hst.st_uid == geteuid() && (hst.st_mode & 0600) != 0600 &&
+                chmod(hp, hst.st_mode | 0600) == 0) {
+                r = rt_fs_open(p, fl & ~(O_CREAT | O_EXCL), 0);
+                int oe = errno;
+                chmod(hp, hst.st_mode & 07777);
+                errno = oe;
+            }
         }
         if (rt_trace & TR_FILES) rt_log("open(\"%s\", %#x) = %ld", p, A(1), r < 0 ? -(long)errno : r);
         CHK(r);
@@ -1793,6 +1417,7 @@ restart:
         if (SA(0) >= RT_RESERVED_FD) RET(0);
         fd_clear(SA(0));
         rt_xns_forget(SA(0));
+        rt_fs_fd_closed(SA(0));
         CHK(close(SA(0)));
     case 7: {   /* wait */
         int st;
@@ -1800,20 +1425,14 @@ restart:
         if (p < 0) goto err;
         r0 = p; r1 = fix_status(st); goto ok2;
     }
-    case 8: case 224: CHK(creat(PATH(0), A(1)));
-    case 9: { const char *a = PATH(0), *b = PATH(1); CHK(link(a, b)); }
-    case 10: CHK(unlink(PATH(0)));
-    case 12: CHK(chdir(PATH(0)));
+    case 8: case 224: CHK(rt_fs_open(GP(0), O_WRONLY | O_CREAT | O_TRUNC, A(1)));
+    case 9: CHK(rt_fs_link(GP(0), GP(1)));
+    case 10: CHK(rt_fs_unlink(GP(0)));
+    case 12: CHK(rt_fs_chdir(GP(0)));
     case 13: RET(time(NULL));
-    case 14: CHK(mknod(PATH(0), A(1), A(2)));
-    case 15: {
-        const char *cp = PATH(0);
-        char ob[4096];
-        const char *orig = rt_original_for_read(cp, ob, sizeof ob);
-        if (orig != cp) chmod(orig, A(1));
-        CHK(chmod(cp, A(1)));
-    }
-    case 16: PCHK(chown(PATH(0), SA(1), SA(2)));
+    case 14: CHK(rt_fs_mknod(GP(0), A(1), A(2)));
+    case 15: CHK(rt_fs_chmod(GP(0), A(1)));
+    case 16: PCHK(rt_fs_chown(GP(0), A(1), A(2), 1));
     case 17: {  /* brk */
         uint32_t nb = A(0);
         if (nb < rt_brk_start) RET(0);
@@ -1831,10 +1450,8 @@ restart:
     }
     case 18: case 88: case 28: {
         struct stat st;
-        char ob[4096];
-        int r = n == 28 ? fstat(SA(0), &st) : n == 18 ? stat(rt_original_for_read(PATH(0), ob, sizeof ob), &st)
-                                                      : lstat(rt_original_for_read(PATH(0), ob, sizeof ob), &st);
-        if (r == 0 && n != 28 && S_ISREG(st.st_mode) && is_self_exe(PATH(0))) st.st_size = rt_image_end - rt_image;
+        int r = n == 28 ? rt_fs_fstat(SA(0), &st) : rt_fs_stat(GP(0), &st, n == 18);
+        if (r == 0 && n != 28 && S_ISREG(st.st_mode) && !rt_vfs && is_self_exe(GP(0))) st.st_size = rt_image_end - rt_image;
         if (rt_trace & TR_FILES && n != 28) rt_log("%sstat(\"%s\") = %d", n == 88 ? "l" : "", gstr(A(0)), r < 0 ? -errno : r);
         if (r < 0) goto err;
         if (n == 28 && SA(0) >= 0 && SA(0) < MAXFD && fd_is_pipe[SA(0)]) st.st_mode = (st.st_mode & ~S_IFMT) | S_IFIFO;
@@ -1847,8 +1464,8 @@ restart:
     }
     case 215: case 216: case 217: {
         struct stat st;
-        int r = n == 217 ? fstat(SA(0), &st) : n == 215 ? stat(PATH(0), &st) : lstat(PATH(0), &st);
-        if (r == 0 && n != 217 && S_ISREG(st.st_mode) && is_self_exe(PATH(0))) st.st_size = rt_image_end - rt_image;
+        int r = n == 217 ? rt_fs_fstat(SA(0), &st) : rt_fs_stat(GP(0), &st, n == 215);
+        if (r == 0 && n != 217 && S_ISREG(st.st_mode) && !rt_vfs && is_self_exe(GP(0))) st.st_size = rt_image_end - rt_image;
         if (r < 0) goto err;
         if (n == 217 && SA(0) >= 0 && SA(0) < MAXFD && fd_is_pipe[SA(0)]) st.st_mode = (st.st_mode & ~S_IFMT) | S_IFIFO;
         if (n == 217 && rt_xns_is(SA(0))) {   /* an XNS STREAMS device, as on Solaris */
@@ -1872,21 +1489,10 @@ restart:
     case 46: if (vc_on) CHK(vc_setgid(A(0), 0)); PCHK(setgid(A(0)));
     case 27: RET(alarm(A(0)));
     case 29: rt_sig_pause(); errno = EINTR; goto err;
-    case 30: {
-        /* (a translated program under $GVX_READ_ORIGINALS: its original gets the time
-           too, since that is the file its verifier is checked against) */
-        const char *up = PATH(0);
-        char ob[4096];
-        const char *orig = rt_original_for_read(up, ob, sizeof ob);
-        if (A(1)) {
-            struct utimbuf u = {.actime = LD32(A(1)), .modtime = LD32(A(1) + 4)};
-            if (orig != up) utime(orig, &u);
-            CHK(utime(up, &u));
-        }
-        if (orig != up) utime(orig, NULL);
-        CHK(utime(up, NULL));
-    }
-    case 33: CHK(access(PATH(0), A(1)));
+    case 30:    /* utime */
+        if (A(1)) CHK(rt_fs_utime(GP(0), LD32(A(1)), LD32(A(1) + 4)));
+        CHK(rt_fs_utime(GP(0), -1, -1));
+    case 33: CHK(rt_fs_access(GP(0), A(1)));
     case 36: sync(); RET(0);
     case 37: {
         int s = sol2linux_sig(SA(1));
@@ -1926,70 +1532,10 @@ restart:
         RET(c);
     }
     case 44: RET(0);    /* profil */
-    case 52: {  /* shmsys */
-        if (use_file_shm()) {
-            long mr = mac_shmsys(A(0), A(1), A(2), A(3));
-            if (mr < 0) goto err;
-            RET((uint32_t)mr);
-        }
-        switch (A(0)) {
-        case 0: {   /* shmat(id, addr, flg) */
-            uint32_t addr = A(2);
-            struct shmid_ds ds;
-            if (shmctl(SA(1), IPC_STAT, &ds) < 0) goto err;
-            uint32_t len = (ds.shm_segsz + rt_hps - 1) & ~(rt_hps - 1);
-            if (!addr) addr = rt_find_free(len, 0xef000000u, 1 << 16);
-            if (A(3) & 020000 /*SHM_RND*/) addr &= ~(uint32_t)0xffff;
-#ifdef SHM_REMAP
-            void *h = shmat(SA(1), G2H(addr), SHM_REMAP | ((A(3) & 010000) ? SHM_RDONLY : 0));
-#else
-            void *h = shmat(SA(1), G2H(addr), (A(3) & 010000) ? SHM_RDONLY : 0);
-#endif
-            if (h == (void *)-1) goto err;
-            rt_mark(addr, len, 1);
-            if (rt_trace & TR_MMAP) rt_log("shmat(%d) at %08x len %#x", SA(1), addr, len);
-            RET(addr);
-        }
-        case 1: {   /* shmctl(id, cmd, buf) */
-            int cmd = SA(2);
-#ifdef SHM_LOCK
-            int lc = cmd == 10 ? IPC_RMID : cmd == 11 ? IPC_SET : cmd == 12 ? IPC_STAT : cmd == 3 ? SHM_LOCK : cmd == 4 ? SHM_UNLOCK : -1;
-#else
-            int lc = cmd == 10 ? IPC_RMID : cmd == 11 ? IPC_SET : cmd == 12 ? IPC_STAT : -1;
-#endif
-            if (lc == IPC_STAT) {
-                struct shmid_ds ds;
-                if (shmctl(SA(1), IPC_STAT, &ds) < 0) goto err;
-                uint32_t b = A(3);
-                memset(G2H(b), 0, 112);
-                ST32(b + 0, ds.shm_perm.uid); ST32(b + 4, ds.shm_perm.gid); ST32(b + 8, ds.shm_perm.cuid);
-                ST32(b + 12, ds.shm_perm.cgid); ST32(b + 16, ds.shm_perm.mode);
-                ST32(b + 24, HOST_IPC_KEY(ds.shm_perm));
-                ST32(b + 44, (uint32_t)ds.shm_segsz);
-                ST32(b + 56, ds.shm_lpid); ST32(b + 60, ds.shm_cpid); ST32(b + 64, (uint32_t)ds.shm_nattch);
-                RET(0);
-            }
-            if (lc == IPC_SET) {
-                struct shmid_ds ds;
-                if (shmctl(SA(1), IPC_STAT, &ds) < 0) goto err;
-                ds.shm_perm.uid = LD32(A(3)); ds.shm_perm.gid = LD32(A(3) + 4); ds.shm_perm.mode = LD32(A(3) + 16) & 0777;
-                CHK(shmctl(SA(1), IPC_SET, &ds));
-            }
-            if (lc < 0) { errno = EINVAL; goto err; }
-            CHK(shmctl(SA(1), lc, NULL));
-        }
-        case 2: {   /* shmdt(addr) */
-            CHK(shmdt(G2H(A(1))));
-        }
-        case 3: {   /* shmget(key, size, flg) */
-            /* (a set created with no owner bits is still usable by root, which is what the
-               setuid-root servers rely on: the host user needs them) */
-            long r = shmget(SA(1), A(2), SA(3) | (vc_on ? 0600 : 0));
-            if (rt_trace & TR_MMAP) rt_log("shmget(key=%#x, size=%#x, flg=%#o) = %ld", A(1), A(2), A(3), r);
-            CHK(r);
-        }
-        }
-        errno = EINVAL; goto err;
+    case 52: {  /* shmsys: segments as files (mac_shmsys) */
+        long mr = file_shmsys(A(0), A(1), A(2), A(3));
+        if (mr < 0) goto err;
+        RET((uint32_t)mr);
     }
     case 53: {  /* semsys */
         switch (A(0)) {
@@ -2035,6 +1581,7 @@ restart:
         case 1: {
             long r = semget(SA(1), SA(2), SA(3) | (vc_on ? 0600 : 0));   /* (as shmget) */
             if (rt_trace & TR_MMAP) rt_log("semget(key=%#x, n=%d, flg=%#o) = %ld", A(1), SA(2), A(3), r);
+            if (r >= 0) ipc_note("sem", r);
             CHK(r);
         }
         case 2: {   /* semop(id, sops, nsops) */
@@ -2241,12 +1788,11 @@ restart:
         argv[i] = 0;
         for (i = 0; i < 511 && A(2) && LD32(A(2) + 4 * i); i++) envp[i] = (char *)gstr(LD32(A(2) + 4 * i));
         envp[i] = 0;
-        const char *p = rt_sol_exec_path(PATH(0));
-        rt_host_exec(p, argv, envp);
+        rt_host_exec(GP(0), argv, envp);
         goto err;
     }
     case 60: RET(umask(A(0)));
-    case 61: CHK(chroot(PATH(0)));
+    case 61: errno = EPERM; goto err;   /* chroot */
     case 62: {  /* fcntl */
         int fd = SA(0), cmd = SA(1);
         switch (cmd) {
@@ -2327,15 +1873,21 @@ restart:
         rt_log("unimplemented fcntl cmd %d", cmd);
         errno = EINVAL; goto err;
     }
-    case 79: CHK(rmdir(PATH(0)));
-    case 80: CHK(mkdir(PATH(0), A(1)));
+    case 79: CHK(rt_fs_rmdir(GP(0)));
+    case 80: CHK(rt_fs_mkdir(GP(0), A(1)));
     case 81: {  /* getdents(fd, buf, n) -> Solaris dirent {ino, off, reclen u16, name} */
         char hb[16384];
         int fd = SA(0);
         uint32_t out = A(1), cap = A(2), used = 0;
         off_t pos = lseek(fd, 0, SEEK_CUR);
         long nr = 0;
-        if (dir_snapshot_mode()) {
+        int64_t vpos = pos;
+        int vdir = rt_vfs && rt_fs_fd_path(fd);
+        if (vdir) {
+            /* a directory of the view: the merged listing, positions are entry indexes */
+            nr = rt_fs_getdents(fd, hb, cap < sizeof hb ? cap : sizeof hb, &vpos);
+            if (nr < 0) goto err;
+        } else if (dir_snapshot_mode()) {
             nr = dir_snapshot_read(fd, hb, cap < sizeof hb ? cap : sizeof hb, &pos);
             if (nr < 0) goto err;
         } else {
@@ -2359,7 +1911,7 @@ restart:
             pos = d->off;
             o += d->reclen;
         }
-        if (dir_snapshot_mode()) lseek(fd, pos, SEEK_SET);
+        if (vdir || dir_snapshot_mode()) lseek(fd, pos, SEEK_SET);
         RET(used);
     }
     case 85: case 86: case 132: case 133: {
@@ -2438,8 +1990,8 @@ restart:
         for (int i = 0; i < nf; i++) ST16(A(0) + 8 * i + 6, linux_poll_to_sol(pf[i].revents));
         RET(r);
     }
-    case 89: { const char *a = gstr(A(0)), *b = PATH(1); CHK(symlink(a, b)); }
-    case 90: CHK(readlink(PATH(0), (char *)G2H(A(1)), A(2)));
+    case 89: CHK(rt_fs_symlink(gstr(A(0)), GP(1)));
+    case 90: CHK(rt_fs_readlink(GP(0), (char *)G2H(A(1)), A(2)));
     case 91: PCHK(setgroups(0, NULL));
     case 92: {
         gid_t gs[64];
@@ -2448,8 +2000,18 @@ restart:
         for (int i = 0; i < nn && A(0); i++) ST32(A(1) + 4 * i, gs[i]);
         RET(nn);
     }
-    case 93: CHK(fchmod(SA(0), A(1)));
-    case 94: PCHK(fchown(SA(0), SA(1), SA(2)));
+    case 93: {  /* fchmod: a file of the view by its path (a release file is never changed) */
+        const char *g = rt_fs_fd_path(SA(0));
+        if (g) { char gb[4096]; snprintf(gb, sizeof gb, "%s", g); CHK(rt_fs_chmod(gb, A(1))); }
+        CHK(fchmod(SA(0), A(1)));
+    }
+    case 94: {
+        const char *g = rt_fs_fd_path(SA(0));
+        if (g) { char gb[4096]; snprintf(gb, sizeof gb, "%s", g); PCHK(rt_fs_chown(gb, A(1), A(2), 1)); }
+        PCHK(fchown(SA(0), SA(1), SA(2)));
+    }
+    case 130: PCHK(rt_fs_chown(GP(0), A(1), A(2), 0));   /* lchown */
+    case 120: CHK(rt_fs_fchdir(SA(0)));                  /* fchdir */
     case 95: {  /* sigprocmask(how, set, oset) */
         uint32_t old[4], m[4];
         for (int i = 0; i < 4; i++) old[i] = rt_sig_mask_get(i);
@@ -2478,14 +2040,16 @@ restart:
     }
     case 103: case 104: {
         struct statvfs v;
-        int r = n == 104 ? fstatvfs(SA(0), &v) : statvfs(PATH(0), &v);
+        char hb[4096];
+        int r = n == 104 ? fstatvfs(SA(0), &v) : statvfs(fs_of(GP(0), hb, sizeof hb), &v);
         if (r < 0) goto err;
         put_statvfs(A(1), &v);
         RET(0);
     }
     case 35: case 38: {     /* statfs (old SVR3 struct, 4 shorts/longs) */
         struct statfs sf;
-        int r = n == 38 ? fstatfs(SA(0), &sf) : statfs(PATH(0), &sf);
+        char hb[4096];
+        int r = n == 38 ? fstatfs(SA(0), &sf) : statfs(fs_of(GP(0), hb, sizeof hb), &sf);
         if (r < 0) goto err;
         uint32_t b = A(1);
         uint64_t cap = 0x7fffffffull / (sf.f_bsize ? sf.f_bsize : 512);   /* <= 2 GB, see put_statvfs */
@@ -2587,7 +2151,7 @@ restart:
         CHK(setrlimit(res[A(0)], &rl));
     }
     case 131: RET(0);   /* memcntl */
-    case 134: { const char *a = PATH(0), *b = PATH(1); CHK(rename(a, b)); }
+    case 134: CHK(rt_fs_rename(GP(0), GP(1)));
     case 137: { /* sysconfig */
         switch (A(0)) {
         case 2: RET(16);
@@ -2770,9 +2334,9 @@ ok2:
 
 void rt_host_init(int argc, char **argv)
 {
-    groot = getenv("GVX_ROOT");
-    if (groot && !*groot) groot = NULL;
     vcred_init();
+    rt_fs_init();
+    if (vc_on) rt_fs_set_creds(vc_euid, vc_egid);
     rt_guest_execname = getenv("GVX_EXECNAME");
     (void)argc; (void)argv;
 }

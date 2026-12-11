@@ -121,23 +121,15 @@ static uint32_t t_setpgrp(CPU *C) { uint32_t pc = C->w[7] + 8; C->w[0] = 1; sysc
 static uint32_t t_getpgid(CPU *C) { uint32_t pc = C->w[7] + 8; C->w[1] = C->w[0]; C->w[0] = 4; if (sysc(C, 39, NULL) < 0) C->w[0] = -1; return pc; }
 static uint32_t t_seteuid(CPU *C) { if (rt_seteuid(A(0)) < 0) return fail_errno(C, errno); RETURN(0); }
 static uint32_t t_setegid(CPU *C) { if (rt_setegid(A(0)) < 0) return fail_errno(C, errno); RETURN(0); }
-static uint32_t t_truncate(CPU *C) { char b[4096]; if (truncate(rt_path(A(0), b, sizeof b), A(1)) < 0) return fail_errno(C, errno); RETURN(0); }
+static uint32_t t_truncate(CPU *C) { if (rt_fs_truncate(gstr(A(0)), SA(1)) < 0) return fail_errno(C, errno); RETURN(0); }
 static uint32_t t_ftruncate(CPU *C) { if (ftruncate(SA(0), A(1)) < 0) return fail_errno(C, errno); RETURN(0); }
 static uint32_t t_lockf(CPU *C) { if (lockf(SA(0), SA(1), SA(2)) < 0) return fail_errno(C, errno); RETURN(0); }
 static uint32_t t_getcwd(CPU *C)
 {
     char b[4096];
-    if (!getcwd(b, sizeof b)) return fail_null(C, errno);
-    /* in a relocatable install, the Solaris view: inside the install root, the path below
-       it (the File Service's VCS names files in its verifiers from the working directory) */
-    const char *r = b, *root = getenv("GVX_ROOT");
-    char rr[4096];
-    if (root && *root && realpath(root, rr)) {
-        size_t l = strlen(rr);
-        if (!strncmp(b, rr, l) && (b[l] == '/' || !b[l])) r = b[l] ? b + l : "/";
-    }
-    if (strlen(r) + 1 > A(1)) return fail_null(C, ERANGE);
-    strcpy((char *)G2H(A(0)), r);
+    if (!rt_fs_getcwd(b, sizeof b)) return fail_null(C, errno);
+    if (strlen(b) + 1 > A(1)) return fail_null(C, ERANGE);
+    strcpy((char *)G2H(A(0)), b);
     RETURN(A(0));
 }
 static uint32_t t_time(CPU *C) { time_t t = time(NULL); if (A(0)) ST32(A(0), t); RETURN(t); }
@@ -502,13 +494,16 @@ static void gfl(uint32_t gfp, FILE *f)
 static uint32_t gfp_of(int slot) { return slot < 20 ? iob_base + 16 * slot : extra_files + 16 * (slot - 20); }
 static uint32_t t_fopen(CPU *C)
 {
-    char b[4096];
-    const char *p = rt_path(A(0), b, sizeof b);
-    char ob[4096];
-    p = rt_original_for_read(p, ob, sizeof ob);
+    const char *p = gstr(A(0)), *mode = gstr(A(1));
     extern int rt_open_special(const char *p);
     int sfd = rt_open_special(p);
-    FILE *f = sfd >= 0 ? fdopen(sfd, "r") : fopen(p, gstr(A(1)));
+    if (sfd < 0) {
+        int fl = mode[0] == 'r' ? O_RDONLY : mode[0] == 'w' ? O_WRONLY | O_CREAT | O_TRUNC : O_WRONLY | O_CREAT | O_APPEND;
+        if (strchr(mode, '+')) fl = (fl & ~O_ACCMODE) | O_RDWR;
+        sfd = rt_fs_open(p, fl, 0666);
+    }
+    FILE *f = sfd >= 0 ? fdopen(sfd, mode) : NULL;
+    if (!f && sfd >= 0) { int e = errno; rt_fs_fd_closed(sfd); close(sfd); errno = e; }
     if (rt_trace & TR_FILES) rt_log("fopen(\"%s\", \"%s\") = %p", p, gstr(A(1)), (void *)f);
     if (!f) return fail_null(C, errno);
     if (!extra_files) { extra_files = rt_gmalloc(16 * MAXF); memset(G2H(extra_files), 0, 16 * MAXF); }
@@ -522,7 +517,7 @@ static uint32_t t_fopen(CPU *C)
     fclose(f);
     return fail_null(C, EMFILE);
 }
-static uint32_t t_fclose(CPU *C) { int s = fslot(A(0)); if (s < 0 || !hfile[s]) RETURN(-1); int r = fclose(hfile[s]); if (s >= 3) hfile[s] = 0; RETURN(r); }
+static uint32_t t_fclose(CPU *C) { int s = fslot(A(0)); if (s < 0 || !hfile[s]) RETURN(-1); rt_fs_fd_closed(fileno(hfile[s])); int r = fclose(hfile[s]); if (s >= 3) hfile[s] = 0; RETURN(r); }
 static uint32_t t_fflush(CPU *C) { if (!A(0)) RETURN(fflush(NULL)); FILE *f = hf(A(0)); RETURN(f ? fflush(f) : 0); }
 static uint32_t t_fgets(CPU *C)
 {
@@ -851,27 +846,24 @@ static uint32_t t_getservbyname(CPU *C)
 }
 
 /* ------------------------------------------------------------------ processes */
-const char *rt_sol_exec_path(const char *p);
 static uint32_t t_execv(CPU *C)
 {
-    char b[4096];
     char *argv[256];
     int i;
     for (i = 0; i < 255 && LD32(A(1) + 4 * i); i++) argv[i] = (char *)gstr(LD32(A(1) + 4 * i));
     argv[i] = 0;
-    const char *p = rt_sol_exec_path(rt_path(A(0), b, sizeof b));
+    const char *p = gstr(A(0));
     if (rt_trace) rt_log("execv(\"%s\")", p);
     rt_host_exec(p, argv, host_env_from_guest());
     return fail_errno(C, errno);
 }
 static uint32_t t_execl(CPU *C)
 {
-    char b[4096];
     char *argv[256];
     int i;
     for (i = 0; i < 255; i++) { uint32_t a = garg(C, 1 + i); if (!a) break; argv[i] = (char *)gstr(a); }
     argv[i] = 0;
-    const char *p = rt_sol_exec_path(rt_path(A(0), b, sizeof b));
+    const char *p = gstr(A(0));
     if (rt_trace) rt_log("execl(\"%s\")", p);
     rt_host_exec(p, argv, host_env_from_guest());
     return fail_errno(C, errno);
@@ -882,8 +874,11 @@ static uint32_t t_system(CPU *C)
     fflush(NULL);
     pid_t p = fork();
     if (p == 0) {
+        rt_sig_after_fork();
+        rt_fs_after_fork();
         char *av[] = {"sh", "-c", (char *)gstr(A(0)), 0};
-        rt_host_exec(rt_sol_exec_path("/bin/sh"), av, host_env_from_guest());
+        rt_host_exec("/bin/sh", av, host_env_from_guest());
+        rt_fs_exit();
         _exit(127);
     }
     int st;
@@ -1011,7 +1006,8 @@ static uint32_t newdb(XrmDatabase d) { if (!d) return 0; if (nxdb < 256) { xdb[n
 static uint32_t t_XrmGetFileDatabase(CPU *C)
 {
     char b[4096];
-    RETURN(newdb(XrmGetFileDatabase(rt_path(A(0), b, sizeof b))));
+    const char *h = rt_fs_host(gstr(A(0)), 0, b, sizeof b);
+    RETURN(h ? newdb(XrmGetFileDatabase(h)) : 0);
 }
 static uint32_t t_XrmMergeDatabases(CPU *C)
 {
@@ -1292,11 +1288,10 @@ static uint32_t t_XNextEvent(CPU *C)
 /* DIR is a guest handle: { int dd_fd; int dd_loc; int dd_size; char *dd_buf } with the host DIR*
    kept here; readdir returns a Solaris struct dirent (d_ino, d_off, d_reclen, d_name[]). */
 #include <dirent.h>
-static DIR *hdir[256];
+static struct rt_dir *hdir[256];
 static uint32_t t_opendir(CPU *C)
 {
-    char b[4096];
-    DIR *d = opendir(rt_path(A(0), b, sizeof b));
+    struct rt_dir *d = rt_fs_opendir(gstr(A(0)));
     if (!d) { set_gerrno(linux2sol_errno(errno)); RETURN(0); }
     for (int i = 0; i < 256; i++) if (!hdir[i]) {
         hdir[i] = d;
@@ -1304,31 +1299,28 @@ static uint32_t t_opendir(CPU *C)
         ST32(g, i); ST32(g + 4, 0); ST32(g + 8, 0); ST32(g + 12, g + 16);
         RETURN(g);
     }
-    closedir(d);
+    rt_fs_closedir(d);
     RETURN(0);
 }
 static uint32_t t_readdir(CPU *C)
 {
     uint32_t g = A(0), i = LD32(g);
     if (i >= 256 || !hdir[i]) RETURN(0);
-    struct dirent *de = readdir(hdir[i]);
-    if (!de) RETURN(0);
+    uint64_t ino;
+    const char *name = rt_fs_readdir(hdir[i], &ino, NULL);
+    if (!name) RETURN(0);
     uint32_t o = g + 16;
-    size_t n = strlen(de->d_name);
+    size_t n = strlen(name);
     if (n > 1023) n = 1023;
-#if HOST_MACOS
-    uint32_t doff = (uint32_t)telldir(hdir[i]);   /* no d_off: the position after this entry */
-#else
-    uint32_t doff = (uint32_t)de->d_off;
-#endif
-    ST32(o, (uint32_t)de->d_ino); ST32(o + 4, doff); ST16(o + 8, (10 + n + 1 + 3) & ~3u);
-    memcpy(G2H(o + 10), de->d_name, n); ST8(o + 10 + n, 0);
+    uint32_t doff = (uint32_t)rt_fs_telldir(hdir[i]);   /* the position after this entry */
+    ST32(o, (uint32_t)ino); ST32(o + 4, doff); ST16(o + 8, (10 + n + 1 + 3) & ~3u);
+    memcpy(G2H(o + 10), name, n); ST8(o + 10 + n, 0);
     RETURN(o);
 }
 static uint32_t t_closedir(CPU *C)
 {
     uint32_t g = A(0), i = LD32(g);
-    if (i < 256 && hdir[i]) { closedir(hdir[i]); hdir[i] = 0; }
+    if (i < 256 && hdir[i]) { rt_fs_closedir(hdir[i]); hdir[i] = 0; }
     gfree(g);
     RETURN(0);
 }
@@ -1520,7 +1512,7 @@ static uint32_t t_tempnam(CPU *C)
     static unsigned seq;
     const char *d = A(0) ? gstr(A(0)) : NULL, *pf = A(1) ? gstr(A(1)) : "tmp";
     const char *t = getenv("TMPDIR");
-    if (!d || access(d, W_OK)) d = t && *t ? t : "/tmp";
+    if (!d || rt_fs_access(d, W_OK)) d = t && *t && !rt_fs_access(t, W_OK) ? t : "/tmp";
     char buf[1024];
     snprintf(buf, sizeof buf, "%s/%.5s%d%u", d, pf, (int)getpid(), ++seq);
     uint32_t g = rt_gmalloc(strlen(buf) + 1);
@@ -1618,24 +1610,23 @@ static uint32_t t_qsort(CPU *C)
 void rt_put_stat(uint32_t a, struct stat *st);
 static int ftw_walk(CPU *C, uint32_t gname, uint32_t gst, uint32_t fn)
 {
-    char b[4096];
     struct stat st;
-    const char *hp = rt_path(gname, b, sizeof b);
-    if (lstat(hp, &st) < 0) return (int)rt_call_guest(C, fn, 3, gname, gst, 3);
+    const char *gp = gstr(gname);
+    if (rt_fs_stat(gp, &st, 0) < 0) return (int)rt_call_guest(C, fn, 3, gname, gst, 3);
     rt_put_stat(gst, &st);
     if (!S_ISDIR(st.st_mode)) return (int)rt_call_guest(C, fn, 3, gname, gst, 0);
-    DIR *d = opendir(hp);
+    struct rt_dir *d = rt_fs_opendir(gp);
     int r = (int)rt_call_guest(C, fn, 3, gname, gst, d ? 1 : 2);
     if (!d) return r;
     size_t n = strlen((char *)G2H(gname)), cap = 256;
     char (*names)[256] = malloc(cap * 256);
     size_t cnt = 0;
-    for (struct dirent *de; (de = readdir(d)); ) {      /* (the callback may remove entries) */
-        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+    for (const char *nm; (nm = rt_fs_readdir(d, NULL, NULL)); ) {      /* (the callback may remove entries) */
+        if (!strcmp(nm, ".") || !strcmp(nm, "..")) continue;
         if (cnt == cap) names = realloc(names, (cap *= 2) * 256);
-        snprintf(names[cnt++], 256, "%s", de->d_name);
+        snprintf(names[cnt++], 256, "%s", nm);
     }
-    closedir(d);
+    rt_fs_closedir(d);
     for (size_t i = 0; i < cnt && !r; i++) {
         uint32_t g = rt_gmalloc((uint32_t)(n + strlen(names[i]) + 2));
         sprintf((char *)G2H(g), "%s/%s", (char *)G2H(gname), names[i]);
@@ -1891,10 +1882,10 @@ static uint32_t t_catopen(CPU *C)
         if (np && *np && nc < 8 && !strchr(np, '%')) snprintf(cand[nc++], 1024, "%s/%s", np, name);
     }
     for (int i = 0; i < nc; i++) {
-        char hb[4096];
-        const char *hp = cand[i][0] == '/' ? rt_hpath(cand[i], hb, sizeof hb) : cand[i];
-        FILE *f = fopen(hp, "rb");
-        if (!f) continue;
+        int cfd = rt_fs_open(cand[i], O_RDONLY, 0);
+        FILE *f = cfd >= 0 ? fdopen(cfd, "rb") : NULL;
+        if (cfd >= 0) rt_fs_fd_closed(cfd);
+        if (!f) { if (cfd >= 0) close(cfd); continue; }
         struct gcat *c = calloc(1, sizeof *c);
         fseek(f, 0, SEEK_END); c->n = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
         c->d = malloc(c->n + 1);
@@ -1958,8 +1949,11 @@ static uint32_t t_popen(CPU *C)
     if (pid == 0) {
         if (rd) { dup2(p[1], 1); } else { dup2(p[0], 0); }
         close(p[0]); close(p[1]);
+        rt_sig_after_fork();
+        rt_fs_after_fork();
         char *av[] = {"sh", "-c", (char *)cmd, 0};
-        rt_host_exec(rt_sol_exec_path("/bin/sh"), av, host_env_from_guest());
+        rt_host_exec("/bin/sh", av, host_env_from_guest());
+        rt_fs_exit();
         _exit(127);
     }
     int keep = rd ? p[0] : p[1];
@@ -1991,9 +1985,8 @@ static uint32_t t_pclose(CPU *C)
 /* execvp/execlp: the PATH of the program's environment */
 static uint32_t exec_path_search(CPU *C, const char *file, char **argv)
 {
-    char b[4096];
     if (strchr(file, '/')) {
-        rt_host_exec(rt_sol_exec_path(rt_hpath(file, b, sizeof b)), argv, host_env_from_guest());
+        rt_host_exec(file, argv, host_env_from_guest());
         return fail_errno(C, errno);
     }
     char **env = host_env_from_guest();
@@ -2005,9 +1998,9 @@ static uint32_t exec_path_search(CPU *C, const char *file, char **argv)
         e = strchr(d, ':'); if (e) *e++ = 0;
         char full[2048];
         snprintf(full, sizeof full, "%s/%s", *d ? d : ".", file);
-        const char *hp = rt_hpath(full, b, sizeof b);
-        if (access(hp, X_OK) == 0) {
-            rt_host_exec(rt_sol_exec_path(hp), argv, env);
+        struct stat st;
+        if (rt_fs_stat(full, &st, 1) == 0 && S_ISREG(st.st_mode) && rt_fs_access(full, X_OK) == 0) {
+            rt_host_exec(full, argv, env);
             return fail_errno(C, errno);
         }
     }
@@ -2034,12 +2027,12 @@ static uint32_t t_execlp(CPU *C)
 static uint32_t t_telldir(CPU *C)
 {
     uint32_t i = LD32(A(0));
-    RETURN(i < 256 && hdir[i] ? (uint32_t)telldir(hdir[i]) : (uint32_t)-1);
+    RETURN(i < 256 && hdir[i] ? (uint32_t)rt_fs_telldir(hdir[i]) : (uint32_t)-1);
 }
 static uint32_t t_seekdir(CPU *C)
 {
     uint32_t i = LD32(A(0));
-    if (i < 256 && hdir[i]) seekdir(hdir[i], (long)(int32_t)A(1));
+    if (i < 256 && hdir[i]) rt_fs_seekdir(hdir[i], (long)(int32_t)A(1));
     RETURN(0);
 }
 
@@ -2112,26 +2105,10 @@ static uint32_t datum_ret(CPU *C, const uint8_t *p, uint32_t n)
 }
 static uint32_t t_dbm_open(CPU *C)
 {
-    char gp[2048], hb[4096];
-    snprintf(gp, sizeof gp, "%s.dir", gstr(A(0)));
-    int fl = SA(1);
-    const char *hp = rt_hpath(gp, hb, sizeof hb);
-    char pag[4100];
-    if (access(hp, F_OK) < 0) {
-        snprintf(pag, sizeof pag, "%.*s.db", (int)strlen(hp) - 4, hp);
-        if (rename(pag, hp) == 0) goto have;
-    }
-    if (access(hp, F_OK) < 0) {
-        if (!(fl & 0x100 /* O_CREAT */)) return fail_null(C, ENOENT);
-        int fd = open(hp, O_WRONLY | O_CREAT, SA(2) & 0777);
-        if (fd < 0) return fail_null(C, errno);
-        close(fd);
-    }
-have:
-    snprintf(pag, sizeof pag, "%.*s.pag", (int)strlen(hp) - 4, hp);
-    int fd = open(pag, O_RDWR | O_CREAT, 0666);
-    if (fd < 0) fd = open(pag, O_RDONLY);
-    if (fd < 0) return fail_null(C, errno);
+    char hp[4096];
+    int fl = SA(1), fd;
+    if (rt_fs_dbm_files(gstr(A(0)), fl & 3, (fl & 0x100) != 0, SA(2) & 0777, hp, sizeof hp, &fd) < 0)
+        return fail_null(C, errno);
     struct gdbm *d = calloc(1, sizeof *d);
     snprintf(d->path, sizeof d->path, "%s", hp);
     d->ro = (fl & 3) == 0; d->fd = fd;
@@ -2247,19 +2224,18 @@ static uint32_t t_pathconf(CPU *C)
     int n = SA(1);
     if (n < 1 || n > 9) return fail_errno(C, EINVAL);
     char b[4096];
-    long r = pathconf(rt_path(A(0), b, sizeof b), map[n]);
+    const char *h = rt_fs_host(gstr(A(0)), 0, b, sizeof b);
+    if (!h) return fail_errno(C, errno);
+    long r = pathconf(h, map[n]);
     if (r < 0 && errno) return fail_errno(C, errno);
     RETURN((uint32_t)r);
 }
-/* realpath: the Solaris path (the install root left out) */
+/* realpath: the guest's canonical path */
 static uint32_t t_realpath(CPU *C)
 {
-    char b[4096], r[PATH_MAX];
-    if (!realpath(rt_path(A(0), b, sizeof b), r)) return fail_null(C, errno);
-    const char *root = getenv("GVX_ROOT");
-    const char *s = r;
-    if (root && *root && !strncmp(r, root, strlen(root)) && r[strlen(root)] == '/') s = r + strlen(root);
-    snprintf((char *)G2H(A(1)), 1024, "%s", s);
+    char r[PATH_MAX];
+    if (rt_fs_realpath(gstr(A(0)), r, sizeof r) < 0) return fail_null(C, errno);
+    snprintf((char *)G2H(A(1)), 1024, "%s", r);
     RETURN(A(1));
 }
 /* sbrk: the program break of the brk system call */

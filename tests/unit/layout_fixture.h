@@ -69,6 +69,9 @@ static inline void lf_init(struct lfix *f, int sds)
     fx_write(lfp(f, "releases/r1/root/opt/XSoft/bin/cscript"), "#!/bin/csh -f\necho hi\n");
     fx_write(lfp(f, "releases/r1/root/opt/XSoft/bin/plain"), "echo plain\n");
     fx_write(lfp(f, "releases/r1/root/opt/XSoft/etc/conf"), "conf\n");
+    chmod(lfp(f, "releases/r1/root/opt/XSoft/bin/script.sh"), 0755);
+    chmod(lfp(f, "releases/r1/root/opt/XSoft/bin/cscript"), 0755);
+    chmod(lfp(f, "releases/r1/root/opt/XSoft/bin/plain"), 0755);
     lf_bytes(lfp(f, "releases/r1/root/opt/XSoft/SDS/scsx/bin/srv"), lf_sparc_hdr, 20, "server body\n", 0755);
     if (symlink("opt/XSoft/SDS/scsx", lfp(f, "releases/r1/root/scsx")) < 0) { perror("symlink"); exit(2); }
     lf_copy(lf_native(), lfp(f, "releases/r1/port-root/opt/XSoft/bin/pinned"), 0755);
