@@ -33,8 +33,8 @@
 #   --version V           the version of this build (default: the VERSION file)
 #   --jobs N              parallel compile jobs
 #   --force               redo every stage
-#   --prefix DIR, --bin DIR, --license FILE, --no-license, --sds yes|no,
-#   --standalone yes|no, --yes
+#   --prefix DIR, --license FILE, --no-license, --sds yes|no, --standalone yes|no,
+#   --path yes|no, --yes
 #                         passed on to install.sh (see packaging/install.sh --help)
 set -e
 REPO=$(cd "$(dirname "$0")" && pwd)
@@ -42,7 +42,7 @@ CD21=; CD233=; FORCE=; JOBS=; NOMOD=; NOINSTALL=; VERSION=; YES=
 IARGS=   # install.sh's options (paths with spaces are not supported here)
 while [ $# -gt 0 ]; do
     case "$1" in
-    --prefix|--bin|--license|--sds|--standalone) IARGS="$IARGS $1 $2"; shift ;;
+    --prefix|--license|--sds|--standalone|--path) IARGS="$IARGS $1 $2"; shift ;;
     --no-license) IARGS="$IARGS $1" ;;
     --yes|-y) IARGS="$IARGS --yes"; YES=1 ;;
     --cd21) CD21=$2; shift ;;
@@ -99,7 +99,7 @@ fi
 # ------------------------------------------------------------------ prerequisites
 say "Checking prerequisites"
 miss=
-for c in python3 curl gunzip csh xdpyinfo xprop xmodmap xset xrdb xhost; do
+for c in python3 curl gunzip xdpyinfo xprop xmodmap xset xrdb xhost; do
     command -v $c >/dev/null 2>&1 || miss="$miss $c"
 done
 CC=${CC:-$(command -v clang || command -v cc || true)}
@@ -112,10 +112,10 @@ if [ -n "$miss" ]; then
     echo "missing:$miss"
     if [ "$OS" = Darwin ]; then
         echo "Install the Xcode command line tools (xcode-select --install), XQuartz (https://www.xquartz.org)"
-        echo "and Python 3; bsdtar, curl and csh come with macOS."
+        echo "and Python 3; bsdtar and curl come with macOS."
     else
-        echo "Debian/Ubuntu: sudo apt install clang python3 curl csh libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev"
-        echo "Fedora:        sudo dnf install clang python3 curl tcsh bsdtar xorg-x11-utils xorg-x11-server-utils libX11-devel libXau-devel"
+        echo "Debian/Ubuntu: sudo apt install clang python3 curl libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev"
+        echo "Fedora:        sudo dnf install clang python3 curl bsdtar xorg-x11-utils xorg-x11-server-utils libX11-devel libXau-devel"
     fi
     die "install the missing programs and run build.sh again"
 fi
@@ -376,6 +376,8 @@ else
     printf 'RELEASE_ID=%s\nRELEASE_OS=%s\nRELEASE_ARCH=%s\nRELEASE_VERSION=%s\nRELEASE_BUILD=%s\nRELEASE_STAMP=%s\n' \
         "$ID" "$OS" "$arch" "$VERSION" "$BUILDNO" "$STAMP" > "$DIST/release.info"
     cp "$DIST/release.info" "$REL/release.info"
+    # the sha256 of every file of the release, which "gvxctl release add" checks
+    "$PS/bin/gvxidx" sums "$REL" "$REL/release.sha256"
 fi
 
 # ------------------------------------------------------------------ install

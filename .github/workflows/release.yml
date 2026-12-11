@@ -1,20 +1,15 @@
-# Prebuilt releases: GlobalView installed and translated into native code on Linux x86-64
-# and macOS arm64, built by build.sh --no-install and packaged as tar.gz with install.sh (which installs it for a user without a compiler:
-# Shared Document Services yes/no, standalone yes/no, the license file).
+# Releases: a tag vMAJOR.MINOR.PATCH (equal to v$(cat VERSION)) builds GlobalView for X on
+# Linux x86-64, macOS arm64 and macOS x86-64 (build.sh --no-install), runs the unit tests,
+# packages each as gvx-port-<version>-<platform>.tar.gz (install.sh, README.md and
+# release/<id>) with its .sha256, installs each package into a temporary directory with
+# install.sh and checks the install with "gvxctl doctor", then publishes a GitHub release
+# named after the tag with the three packages.
 #
-# Built without a license: none is ever part of a release.  The NS volume is not part of it
+# Built without a license: none is ever part of a package.  The NS volume is not part of it
 # either: GlobalView creates it on the user's machine the first time it starts and installs
 # the applications from newAppls, as a fresh GlobalView installation does.
-#
-# Run it from the Actions tab (a release is made when "release" is given a tag name), or
-# push a tag v*.  (macOS runners are expensive: nothing runs on ordinary pushes.)
 name: release
 on:
-  workflow_dispatch:
-    inputs:
-      release:
-        description: 'Tag name for a GitHub release (empty: build only, as artifacts)'
-        default: ''
   push:
     tags: ['v*']
 
@@ -22,7 +17,18 @@ permissions:
   contents: write
 
 jobs:
+  check-tag:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is vMAJOR.MINOR.PATCH and names VERSION
+        run: |
+          tag=${GITHUB_REF_NAME}
+          echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "tag $tag is not vMAJOR.MINOR.PATCH"; exit 1; }
+          [ "$tag" = "v$(cat VERSION)" ] || { echo "tag $tag is not v$(cat VERSION) (the VERSION file)"; exit 1; }
+
   build:
+    needs: check-tag
     strategy:
       fail-fast: false
       matrix:
@@ -31,10 +37,10 @@ jobs:
             platform: linux-x86_64
           - runner: macos-15
             platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 340
-    env:
-      P: ${{ github.workspace }}/../gvbuild
     steps:
       - uses: actions/checkout@v4
 
@@ -42,91 +48,90 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update -q
-            sudo apt-get install -yq clang csh libarchive-tools x11-utils x11-xserver-utils libx11-dev libxau-dev
+            sudo apt-get install -yq clang libarchive-tools x11-utils x11-xserver-utils libx11-dev libxau-dev ccache
           else
             # XQuartz's X11 libraries (in /opt/X11, where users have them), not Homebrew's
-            brew install pkg-config
+            brew install pkg-config ccache
             brew install --cask xquartz
             echo /opt/X11/bin >> "$GITHUB_PATH"
             echo PKG_CONFIG_PATH=/opt/X11/lib/pkgconfig >> "$GITHUB_ENV"
           fi
-
-      - name: Compiler cache (ccache; reused only for identical sources, flags and compiler)
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -yq ccache; else brew install ccache; fi
           { echo "CCACHE_DIR=$HOME/.ccache"; echo GVX_CC_LAUNCHER=ccache; echo CCACHE_NOHASHDIR=1
             echo CCACHE_COMPILERCHECK=content; echo CCACHE_MAXSIZE=4G
             echo CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime; } >> "$GITHUB_ENV"
 
-      - uses: actions/cache@v4
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-${{ github.workflow }}-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ github.workflow }}-${{ runner.os }}-${{ runner.arch }}-
+          key: ccache-release-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-release-${{ runner.os }}-${{ runner.arch }}-
+            ccache-ci-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Compiler cache statistics (start)
-        run: ccache -z && ccache -s | tail -3
-
-      - name: Cache the GlobalView CDs
+      - name: Restore the GlobalView CDs
         uses: actions/cache@v4
         with:
           path: media
-          key: gvx-media-v1
+          key: gvx-media-${{ hashFiles('packaging/media.sha256') }}
 
-      - name: Fetch the GlobalView CDs from bitsavers
+      - name: Fetch the GlobalView CDs from bitsavers (on a cache miss)
         run: |
           mkdir -p media
-          for f in 600E68551_GVX_Ver_2.1_SDS_Ver_14.0.iso.gz GVX_2.3.3_19990422.iso.gz; do
+          for f in $(awk '{print $2}' packaging/media.sha256); do
             [ -s media/$f ] && continue
             for m in https://bitsavers.trailing-edge.com https://bitsavers.org http://www.bitsavers.org; do
               curl -fL --retry 3 -o media/$f "$m/bits/Xerox/XSoft/GVX/$f" && break
             done
           done
+          (cd media && if command -v sha256sum >/dev/null; then sha256sum -c ../packaging/media.sha256; else shasum -a 256 -c ../packaging/media.sha256; fi)
 
-      - name: Build the distribution (build.sh; the long step)
+      - name: Unit tests
+        run: make test
+
+      - name: Build the release (build.sh --no-install; the long step)
         run: |
-          V=${{ github.event.inputs.release || github.ref_name }}
-          case "$V" in ""|*/*) V=$(cat VERSION) ;; esac
-          ./build.sh --no-install --version "$V" \
+          ./build.sh --no-install \
             --cd21 media/600E68551_GVX_Ver_2.1_SDS_Ver_14.0.iso.gz --cd233 media/GVX_2.3.3_19990422.iso.gz
 
       - name: Package
         run: |
           . build/release.info
-          B=GlobalView-$RELEASE_VERSION-${{ matrix.platform }}
-          mkdir -p dist/$B
+          V=$(cat VERSION)
+          [ "$RELEASE_VERSION" = "$V" ] || { echo "the build is version $RELEASE_VERSION, not $V"; exit 1; }
+          [ "$RELEASE_ID" = "$V-${{ matrix.platform }}" ] || { echo "the build is $RELEASE_ID, not for ${{ matrix.platform }}"; exit 1; }
           R=build/release/$RELEASE_ID
           [ ! -e "$R/root/opt/XSoft/GVX/system/ns" ] || { echo "an NS volume is in the build"; exit 1; }
           [ ! -e "$R/root/opt/XSoft/License/license.dat" ] || { echo "a license is in the build"; exit 1; }
-          [ -x build/install.sh ] && cmp -s build/install.sh packaging/install.sh || { echo "install.sh is not in the build"; exit 1; }
-          # the distribution is build/ without the working files
-          (cd build && tar cf - --exclude=./.work --exclude=./make .) | (cd dist/$B && tar xpf -)
-          (cd dist && tar czf "$B.tar.gz" "$B")
+          [ -s "$R/release.sha256" ] || { echo "the release has no release.sha256"; exit 1; }
+          B=gvx-port-$V-${{ matrix.platform }}
+          mkdir -p "dist/$B/release"
+          cp packaging/install.sh "dist/$B/install.sh"; chmod 755 "dist/$B/install.sh"
+          cp README.md "dist/$B/README.md"
+          (cd build/release && tar cf - "$RELEASE_ID") | (cd "dist/$B/release" && tar xpf -)
+          (cd dist && tar czf "$B.tar.gz" "$B" && rm -rf "$B")
+          (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$B.tar.gz"; else shasum -a 256 "$B.tar.gz"; fi > "$B.tar.gz.sha256")
           ls -la dist
-          echo "TARBALL=dist/$B.tar.gz" >> "$GITHUB_ENV"
+          echo "PACKAGE=dist/$B.tar.gz" >> "$GITHUB_ENV"
 
-      - name: Compiler cache statistics
-        if: always()
-        run: ccache -s
-      - name: Test install.sh
+      - name: Test-install the package
         run: |
           d=$(mktemp -d)
-          tar xzf "$TARBALL" -C "$d"
-          "$d"/GlobalView-*/install.sh --yes --no-license --sds no --prefix "$d/inst" --bin "$d/bin"
-          grep -q '^sds = false' "$d/inst/config/gvx-port.toml"
-          "$d"/GlobalView-*/install.sh --yes --no-license --sds yes --prefix "$d/inst2" --bin "$d/bin2"
-          grep -q '^sds = true' "$d/inst2/config/gvx-port.toml"
-          R=$(readlink -f "$d/inst2/releases/current" 2>/dev/null || (cd "$d/inst2/releases/current" && pwd -P))
-          test -f "$R/variants/sds/opt/XSoft/SDS/scsx/bs5800/etc/fixval"
-          test -x "$R/port-root/.gvx-native/opt/XSoft/GVX/system/bin/GVXPackage"
-          "$d/bin2/gvxctl" config check
-          "$d/bin2/gvxctl" sh -c 'test -f /opt/XSoft/SDS/scsx/bs5800/etc/fixval && test -d /opt/XSoft/GVX/system/bin'
+          (cd dist && if command -v sha256sum >/dev/null; then sha256sum -c ./*.sha256; else shasum -a 256 -c ./*.sha256; fi)
+          tar xzf "$PACKAGE" -C "$d"
+          "$d"/gvx-port-*/install.sh --yes --no-license --sds yes --path no --prefix "$d/inst"
+          grep -q '^sds = true' "$d/inst/config/gvx-port.toml"
+          "$d/inst/bin/gvxctl" doctor
+          # the package itself, without unpacking it first
+          "$d/inst/bin/gvxctl" release add "$PACKAGE" --yes --no-license --sds no --path no --prefix "$d/inst2"
+          grep -q '^sds = false' "$d/inst2/config/gvx-port.toml"
+          "$d/inst2/bin/gvxctl" doctor
           # the same release again: nothing to do; data/ is never touched
-          mkdir -p "$d/inst2/data/ns"; echo data > "$d/inst2/data/ns/IDMap"
-          "$d"/GlobalView-*/install.sh --yes --prefix "$d/inst2" | grep "installed already"
-          "$d"/GlobalView-*/install.sh --yes --force --prefix "$d/inst2"
-          test -s "$d/inst2/data/ns/IDMap"
+          mkdir -p "$d/inst/data/ns"; echo data > "$d/inst/data/ns/IDMap"
+          "$d"/gvx-port-*/install.sh --yes --prefix "$d/inst" | grep "installed already"
+          test -s "$d/inst/data/ns/IDMap"
           # the programs need nothing a user's machine may lack
+          R=$(cd "$d/inst/releases/current" && pwd -P)
           if [ "$RUNNER_OS" = macOS ]; then
             ! otool -L "$R/port-root/.gvx-native/opt/XSoft/GVX/system/bin/GVXPackage" "$R/port-services/bin/x8proxy" | grep -E "homebrew|/usr/local/(opt|Cellar)"
           else
@@ -135,13 +140,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GlobalView-${{ matrix.platform }}
-          path: ${{ env.TARBALL }}
+          name: gvx-port-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
           compression-level: 0
 
   release:
     needs: build
-    if: github.event.inputs.release != '' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -150,10 +156,12 @@ jobs:
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.release || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           ls -R out
+          n=$(ls out/*/*.tar.gz | wc -l)
+          [ "$n" -eq 3 ] || { echo "$n packages, not 3"; exit 1; }
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GlobalView for X $TAG" \
-              --notes "Xerox GlobalView for X 2.1 + 2.3.3, translated into native code. Extract the tar.gz, run ./install.sh (it asks for your license file, whether to install Shared Document Services and whether this is a standalone workstation), then start GlobalView with startgvx. The first start installs the applications into the GlobalView file system (a few minutes)."
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber out/*/*.tar.gz
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
+              --notes "Xerox GlobalView for X 2.1 + 2.3.3, translated into native code. Download the package for your computer, extract it and run ./install.sh (it asks for your license file, whether to install Shared Document Services and whether this is a standalone workstation), then start GlobalView with startgvx. The first start installs the applications into the GlobalView file system (a few minutes)."
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber out/*/*.tar.gz out/*/*.tar.gz.sha256

@@ -9,7 +9,7 @@ it. A small runtime then provides the Solaris system calls, signals, STREAMS and
 ## Requirements
 
 * **Linux**: On Debian/Ubuntu:
-  `sudo apt install clang python3 curl csh libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev`
+  `sudo apt install clang python3 curl libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev`
 * **macOS**: Xcode command line tools (`xcode-select --install`), Python 3 and
   [XQuartz](https://www.xquartz.org).
 * Python 3 is needed to build only; an installed release has no Python.
