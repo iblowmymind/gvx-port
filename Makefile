@@ -22,8 +22,9 @@ LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
          $(OUT)/tests/test_pidreg $(OUT)/tests/test_rtfs \
-         $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh $(OUT)/tests/test_nethub
-PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh $(OUT)/bin/nethub
+         $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh $(OUT)/tests/test_nethub \
+         $(OUT)/tests/test_gvxtranslate
+PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh $(OUT)/bin/nethub $(OUT)/bin/gvxtranslate
 
 # gvxctl: the session supervisor
 GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
@@ -72,6 +73,19 @@ $(OUT)/tests/test_attrs: tests/unit/test_attrs.c tests/unit/vfs_fixture.h tests/
 $(OUT)/tests/test_pidreg: tests/unit/test_pidreg.c tests/unit/harness.h $(LIBVFS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
+
+# gvxtranslate: the SPARC to native translator (the build's, and the run-time fallback);
+# GVXT_ID names the translator's version in the stamps of generated code
+GVXT_SRC := translator/gvxtranslate.c translator/sparc2c.c vfs/sha1.c
+GVXT_HDR := translator/sparc2c.h
+GVXT_ID  := $(shell cat translator/sparc2c.c translator/sparc2c.h | cksum | cut -d' ' -f1)
+$(OUT)/bin/gvxtranslate: $(GVXT_SRC) $(GVXT_HDR) vfs/exec.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Itranslator $(CFLAGS) $(WFLAGS) -DGVXT_ID='"$(GVXT_ID)"' -o $@ $(GVXT_SRC)
+
+$(OUT)/tests/test_gvxtranslate: tests/unit/test_gvxtranslate.c translator/sparc2c.c $(GVXT_HDR) tests/unit/harness.h $(OUT)/bin/gvxtranslate
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Itranslator $(CFLAGS) $(WFLAGS) -DGVXTRANSLATE_BIN='"$(OUT)/bin/gvxtranslate"' -o $@ $< translator/sparc2c.c
 
 # nethub: the virtual Ethernet segment between installs
 $(OUT)/bin/nethub: nethub/nethub.c

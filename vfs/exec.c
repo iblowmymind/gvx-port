@@ -303,7 +303,7 @@ static int translate(const struct gvx_layout *L, const struct gvx_exec *x, void 
         return -1;
     }
     char tool[VFS_PATH_MAX], out[VFS_PATH_MAX + 32], work[VFS_PATH_MAX + 16], logf[VFS_PATH_MAX];
-    gvx_layout_path(L, L->release, "port-services/translator/build.py", tool, sizeof tool);
+    gvx_layout_path(L, L->release, "port-services/bin/gvxtranslate", tool, sizeof tool);
     snprintf(out, sizeof out, "%s.tmp%d", x->path, (int)getpid());
     snprintf(work, sizeof work, "%s.build", x->path);
     gvx_layout_path(L, L->logs, "translate.log", logf, sizeof logf);
@@ -317,7 +317,7 @@ static int translate(const struct gvx_layout *L, const struct gvx_exec *x, void 
         int nf = open("/dev/null", O_RDONLY);
         if (nf >= 0) dup2(nf, 0);
         unsetenv("GVX_SESSION");
-        execlp("python3", "python3", "-I", "-B", tool, x->src, out, "--work", work, (char *)NULL);
+        execl(tool, "gvxtranslate", "program", x->src, out, "--work", work, (char *)NULL);
         _exit(127);
     }
     int st;

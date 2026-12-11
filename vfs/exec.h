@@ -48,8 +48,8 @@ int gvx_exec_resolve(struct vfs *v, const struct gvx_layout *L, const char *path
    argv or x.  Returns the number of arguments, or -1 (E2BIG). */
 int gvx_exec_argv(const struct gvx_exec *x, char *const argv[], char **out, int max);
 /* Execute a guest program as execve(2) does (returns only on failure, with errno):
-   resolve; on a cache miss translate into the install's cache (python3 and the release's
-   port-services/translator; GVX_CACHE_STRICT=1 makes a miss ENOEXEC); the environment gets
+   resolve; on a cache miss translate into the install's cache (the release's
+   port-services/bin/gvxtranslate; GVX_CACHE_STRICT=1 makes a miss ENOEXEC); the environment gets
    the session's settings and GVX_CWD, and loses LD_PRELOAD.  log may be NULL. */
 int gvx_exec_run(struct vfs *v, const struct gvx_layout *L, const char *path, char *const argv[], char *const envp[],
                  void (*log)(const char *));

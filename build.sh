@@ -16,7 +16,7 @@
 #   2. re-enacts the Xerox installer (XIST) for GlobalView 2.1 and the 2.3.3 upgrade with
 #      every application, with and without Shared Document Services (tools/mockinstall.py)
 #   3. translates every SPARC/Solaris program and loadable application module of the install
-#      into native code (translator/, tools/port.py, tools/modport.py)
+#      into native code (translator/: gvxtranslate)
 #   4. puts the release together in build/release/<id>: the pristine trees, the port's
 #      files and native code, the indexes and manifest of the guest's file system
 #   5. runs build/install.sh (not with --no-install)
@@ -79,12 +79,11 @@ mark() { touch "$PREFIX/.done-$1"; }
 # the native-code stage is redone when the translator, runtime or XNS host changed since
 # (a git pull followed by ./build.sh rebuilds what changed; unchanged files are reused)
 port_stamp() {
-    cat "$REPO"/translator/*.py "$REPO"/runtime/*.[chS] "$REPO"/vfs/*.[ch] "$REPO"/xnskernel/*.[ch] \
-        "$REPO"/tools/port.py "$REPO"/tools/build_xnskernel.py "$REPO"/tools/hostcc.py 2>/dev/null | cksum | cut -d' ' -f1
+    cat "$REPO"/translator/*.[ch] "$REPO"/runtime/*.[chS] "$REPO"/vfs/*.[ch] "$REPO"/xnskernel/*.[ch] 2>/dev/null | cksum | cut -d' ' -f1
 }
 port_done() { stage_done port && [ "$(cat "$PREFIX/.done-port")" = "$(port_stamp)" ]; }
 # the application modules are translated again when the translator changed
-mod_stamp() { cat "$REPO"/translator/*.py "$REPO"/runtime/cpu.h "$REPO"/tools/modport.py "$REPO"/tools/prebuild_ns.py | cksum | cut -d' ' -f1; }
+mod_stamp() { cat "$REPO"/translator/*.[ch] "$REPO"/runtime/cpu.h | cksum | cut -d' ' -f1; }
 mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_stamp)" ]; }
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
@@ -120,14 +119,17 @@ if [ -n "$miss" ]; then
     fi
     die "install the missing programs and run build.sh again"
 fi
+export CC
+# the translator (gvxtranslate) and the port's other programs (make rebuilds what changed)
+make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null || die "make failed"
+GVXT="$BUILD/make/bin/gvxtranslate --runtime $REPO"
 # the X11 development files (Xlib for the runtime, libXau for x8proxy)
-XF="$(python3 "$REPO/tools/hostcc.py" x11) $(python3 "$REPO/tools/hostcc.py" xau)"
+XF="$($GVXT flags x11) $($GVXT flags xau)"
 printf '#include <X11/Xlib.h>\n#include <X11/Xauth.h>\nint main(void){return XOpenDisplay(0)==0 && XauFileName()==0;}\n' > "$BUILD/x11test.c"
 if ! $CC -o "$BUILD/x11test" "$BUILD/x11test.c" $XF > "$BUILD/x11test.log" 2>&1; then
     cat "$BUILD/x11test.log" >&2
     die "cannot build against X11 (Xlib, libXau development files; on macOS install XQuartz)"
 fi
-export CC
 
 # ------------------------------------------------------------------ the CDs
 BITSAVERS="https://bitsavers.trailing-edge.com https://bitsavers.org http://www.bitsavers.org"
@@ -188,8 +190,8 @@ PRISTINE=$PREFIX/pristine
 if ! stage_done pristine; then
     say "Installing GlobalView 2.1 and the 2.3.3 upgrade (XIST), without and with Shared Document Services"
     mkdir -p "$BUILD/tools"
-    python3 "$REPO/translator/build.py" "$CD21/installdir.Solaris/XIST/test.o" "$BUILD/tools/test.o" \
-        --work "$BUILD/tools/test.o.build" --jobs "$JOBS"
+    $GVXT program "$CD21/installdir.Solaris/XIST/test.o" "$BUILD/tools/test.o" \
+        --work "$BUILD/tools/test.o.build" --jobs "$JOBS" || die "translating XIST's test.o failed"
     rm -rf "${PRISTINE:?}"; mkdir -p "$PRISTINE"
     for v in nosds sds; do
         opts=; [ $v = nosds ] && opts=--no-sds
@@ -212,16 +214,15 @@ if ! port_done; then
     else say "Translating the SPARC programs into native code (this takes a while)"; fi
     mkdir -p "$STAGE/native" "$STAGE/port-services/bin" "$STAGE/port-services/lib" "$STAGE/native-cache/modules"
     for v in nosds sds; do
-        python3 "$REPO/tools/port.py" --root "$PRISTINE/$v" --native "$STAGE/native" --build "$BUILD/port" | grep -v '^== ' || true
+        $GVXT port --root "$PRISTINE/$v" --native "$STAGE/native" --build "$BUILD/port" | grep -v '^== ' || true
     done
-    python3 "$REPO/tools/build_xnskernel.py" --root "$PRISTINE/sds" --out "$STAGE/port-services/bin/xnskernel" \
-        --cache "$STAGE/native-cache/modules" --work "$BUILD/xnskernel"
+    $GVXT xnskernel --root "$PRISTINE/sds" --out "$STAGE/port-services/bin/xnskernel" \
+        --cache "$STAGE/native-cache/modules" --work "$BUILD/xnskernel" || die "building xnskernel failed"
     port_stamp > "$PREFIX/.done-port"
 fi
 # the port's own programs (make rebuilds what changed)
 cp "$BUILD/tools/test.o" "$STAGE/port-services/bin/xist-timestamp"
-make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null
-cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$BUILD/make/bin/nethub" "$STAGE/port-services/bin/"
+cp "$BUILD/make/bin/gvxtranslate" "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$BUILD/make/bin/nethub" "$STAGE/port-services/bin/"
 [ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
     $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
 # the Solaris static-library members PCR's symbol search needs (tools/mksunlib.py)
@@ -230,9 +231,9 @@ python3 "$REPO/tools/mksunlib.py" "$STAGE/sunlib" >/dev/null
 if [ -z "$NOMOD" ] && ! mod_done; then
     if stage_done modules; then say "The translator changed: translating the application modules again"
     else say "Translating the application modules (the longest step)"; fi
-    python3 "$REPO/tools/modport.py" scan --cache "$STAGE/native-cache/modules" \
+    $GVXT modules --cache "$STAGE/native-cache/modules" \
         "$PRISTINE/sds/opt/XSoft/GVX/newAppls" "$STAGE/sunlib" | tail -3
-    python3 "$REPO/tools/prebuild_ns.py" "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" --jobs "$JOBS" | grep -v '^   ' || true
+    $GVXT ns "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" --jobs "$JOBS" | grep -v '^   ' || true
     mod_stamp > "$PREFIX/.done-modules"
 fi
 
@@ -323,7 +324,7 @@ else
     # the LaserJet III print manager: GlobalView's option copies it into GVX/bin when the
     # print service first starts (rm, cp -p, chmod 4755); that path is pinned to the
     # program's native build, so the copy changes nothing (the VFS's pinned paths)
-    lj3=$(python3 "$REPO/tools/prebuild_ns.py" "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" \
+    lj3=$($GVXT ns "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" \
         --which 'HP:_Laser:_Jet:_III:_Option') || die "no LaserJet III print manager in newAppls"
     [ -x "$STAGE/native-cache/exec/$lj3" ] || die "the LaserJet III print manager was not translated"
     mkdir -p "$REL/port-root/opt/XSoft/GVX/bin"
@@ -337,10 +338,12 @@ else
     (cd "$STAGE" && tar cf - port-services native-cache) | (cd "$REL" && tar xpf -)
     PS=$REL/port-services
     mkdir -p "$PS/tools"
-    cp "$REPO/tools/gvx-printd.py" "$REPO/tools/pcl2pdf.py" "$REPO/tools/gvx-lp.py" "$REPO/tools/modport.py" \
-        "$REPO/tools/hostcc.py" "$PS/tools/"
-    cp -R "$REPO/translator" "$REPO/runtime" "$REPO/vfs" "$PS/"
-    find "$PS" -name __pycache__ -type d -prune -exec rm -rf {} +
+    cp "$REPO/tools/gvx-printd.py" "$REPO/tools/pcl2pdf.py" "$REPO/tools/gvx-lp.py" "$PS/tools/"
+    # the run-time fallback: gvxtranslate (in bin/), the runtime's headers and its objects
+    # (compiled once by the port stage), linked with what it translates
+    mkdir -p "$PS/runtime" "$PS/vfs" "$PS/rtobj"
+    cp "$REPO"/runtime/*.h "$PS/runtime/"; cp "$REPO"/vfs/*.h "$PS/vfs/"
+    cp "$BUILD"/port/.rtobj/*.o "$PS/rtobj/"
     # gvsh, and the commands it answers under their guest names (symbolic links): /usr/bin
     # (and /bin, which is a link to it, as on Solaris), the system commands of /usr/sbin,
     # the BSD ones of /usr/ucb, /sbin/sh
