@@ -291,6 +291,7 @@ else
             die "overlay $g: the pristine file changed (its sha256 is not $g.orig.sha256)"
         mkdir -p "$REL/port-root/$(dirname "$g")"
         sed -f "$REPO/overlay/port-root/$f" "$src" > "$REL/port-root/$g"; chmod "$(filemode "$src")" "$REL/port-root/$g"
+        ! cmp -s "$src" "$REL/port-root/$g" || die "overlay $g: $f changes nothing"
     done
     (cd "$REPO/overlay/port-root" && find . -name '*.orig.sha256') | while read -r f; do
         g=${f%.orig.sha256}
