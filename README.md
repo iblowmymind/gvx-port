@@ -4,7 +4,7 @@ Xerox GlobalView for X Windows was the ViewPoint/GlobalView software that was wr
 
 This project aims to run it natively on Linux and macOS, x86-64 and arm64 by
 translating every SPARC program and every loadable application module into C and compiling
-it. A small runtime then provides the Solaris system calls, signals, STREAMS and XNS networking. The release can be built from the original 
+it. A small runtime then provides the Solaris system calls, signals, STREAMS and XNS networking. A release can be built from the original CD-ROM images (`build.sh`), or installed prebuilt.
 
 ## Requirements
 
@@ -12,7 +12,10 @@ it. A small runtime then provides the Solaris system calls, signals, STREAMS and
   `sudo apt install clang python3 curl libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev`
 * **macOS**: Xcode command line tools (`xcode-select --install`), Python 3 and
   [XQuartz](https://www.xquartz.org).
-* Python 3 is needed to build only; an installed release has no Python.
+* A prebuilt release needs only the X utilities (`x11-utils`, `x11-xserver-utils` and the
+  75/100 dpi fonts on Linux; XQuartz on macOS).  Python 3 is needed to build only (the mock
+  install and the CD handling in `mock/`); an installed release has no Python and no shell
+  scripts of its own.
 * A GlobalView for X license.dat file, without it it will run in a 6-day grace period. After the grace period programs will no longer start.
 
 ## Installation
@@ -20,16 +23,22 @@ it. A small runtime then provides the Solaris system calls, signals, STREAMS and
 ### Installing a prebuilt release
 
 The [Releases](https://github.com/iblowmymind/gvx-port/releases) page has GlobalView
-already translated for Linux x86-64 and macOS arm64 (Apple silicon).  No compiler is needed:
+already translated for Linux x86-64, macOS arm64 (Apple silicon) and macOS x86-64.  No
+compiler is needed:
 
 ```sh
-tar xzf GlobalView-<version>-<platform>.tar.gz
-cd GlobalView-<version>-<platform>
+tar xzf gvx-port-<version>-<platform>.tar.gz
+cd gvx-port-<version>-<platform>
 ./install.sh
 ```
 
-`install.sh` asks where to install (default `~/GlobalView`), whether to install the Shared
-Document Services, whether this is a standalone or networked installation, and for a license file.  It then puts `startgvx` on your PATH.
+`install.sh` runs the release's own `gvxctl release add`: it checks every file of the
+release, installs it in `~/GlobalView` (or `--prefix DIR`), asks whether to install the
+Shared Document Services, whether this is a standalone or networked installation, and for a
+license file, and offers to put `~/GlobalView/bin` (with `startgvx` and `gvxctl`) on your
+PATH.  The answers can be given instead: `--sds yes|no`, `--standalone yes|no`,
+`--license FILE` or `--no-license`, `--path yes|no`, `--yes` for the defaults.  The package
+itself can also be given to an installed gvxctl: `gvxctl release add gvx-port-<version>-<platform>.tar.gz`.
 
 ### Building from source
 
@@ -44,16 +53,36 @@ git clone https://github.com/iblowmymind/gvx-port && cd gvx-port
 `build.sh` makes the same thing a prebuilt release holds, in `build/`:
 
 1. fetches and extracts the CDs,
-2. Installs 2.1 + the 2.3.3 upgrade,
-3. translates GVX into native code (This takes a while: about an hour on a 4-core machine),
-4. runs `build/install.sh`, which asks the questions above (`--no-install` stops before this).
+2. installs 2.1 + the 2.3.3 upgrade,
+3. translates GVX into native code (this takes a while: about an hour on a 4-core machine),
+4. runs `build/install.sh`, which asks the questions above (`--no-install` stops before
+   this; the `install.sh` options can be given to `build.sh`).
 
 Running it again rebuilds only what changed in the sources and gives the build the next
 build number.  The version is in the `VERSION` file.
 
-## Updating
+## Updating, releases and backups
 
-Run the `install.sh` of a newer release (or, from source, `git pull` and `./build.sh`) and give it the directory GlobalView is installed in. Your data is kept.
+An install keeps its releases side by side in `~/GlobalView/releases`, read-only, and your
+settings and data apart from them (`config/`, `data/`).  Updating adds the new release and
+switches to it; nothing of yours is changed, and switching back works the same way.  The
+session has to be stopped.
+
+```sh
+./install.sh                          # in the newer package: release add + release use
+gvxctl release add PACKAGE.tar.gz     # or add a release (a package or build/) ...
+gvxctl release use ID                 # ... and switch to it
+gvxctl release list                   # the installed releases; * is the current one
+gvxctl release remove ID              # delete a release that is not the current one
+gvxctl backup create [NAME]           # config/ and data/ in backups/<time>-<release>[-NAME].tar.gz
+gvxctl backup list
+gvxctl backup restore NAME            # the present config/ and data/ go to backups/pre-restore-<time>/
+gvxctl doctor                         # check the install and the current release
+gvxctl license FILE                   # install a license file
+```
+
+From source: `git pull` and `./build.sh`.  Installs made before the release layout
+(`~/GlobalView/root`) are not converted: install afresh.
 
 ## Usage
 
@@ -75,7 +104,7 @@ startgvx [-display host:n] [switches]   # start GlobalView
 | `-fileservice` | Administration of the SDS File Service (`58adm`; `gvxctl fileservice`); without a running session the network services are started for it |
 | `-services [server/service]` | Services Executive of the SDS Clearinghouse, Mail and Print Services (`gvxctl services`); GlobalView has to be running |
 
-`startgvx` is `gvxctl start`.  `gvxctl stop` ends a session (`--force` without waiting for it), `gvxctl status` tells whether one is running and cleans up behind one that was killed, `gvxctl sh` is a shell with GlobalView's view of the file system.
+`startgvx` is `gvxctl start`.  `gvxctl stop` ends a session (`--force` without waiting for it), `gvxctl status` tells whether one is running and cleans up behind one that was killed, `gvxctl sh` is a shell with GlobalView's view of the file system, `gvxctl version` names the release, and `gvxctl config default | check | show` prints the default settings, checks yours, or prints every setting in effect.  GlobalView, gvxctl and the installer do not run as root.
 
 Startup switches are single letters given together without a dash, for example `startgvx Nz`. They are case sensitive and all default to off:
 
@@ -181,8 +210,8 @@ The default keyboard mapping is for a US English keyboard.
 
 See [docs/NOTES.md](docs/NOTES.md) for engineering notes about the translator
 (`translator/`), the Solaris/PCR runtime, the XNS STREAMS host, the X proxy, printing, the
-install layout (immutable releases seen through `libgvxvfs`, `gvxctl`, virtual credentials)
-and the macOS port.
+install layout (read-only releases seen through `libgvxvfs`, `gvxctl`, virtual
+credentials), releases, upgrades and backups, the tests and the macOS port.
 
 ## License
 

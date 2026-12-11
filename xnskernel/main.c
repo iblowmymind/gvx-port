@@ -1239,6 +1239,10 @@ void rt_native_main(CPU *C, int argc, char **argv)
     add_devname("xs", "xs_xr");
     add_devname("pextim", "pextim_xpe");
     load_autopush(apfile);
+    if (!*XNSK_SOCKET) {
+        fprintf(stderr, "xnskernel: no socket path (run it in a session: GVX_HOME and GVX_SESSION, or GVX_XNSK_SOCKET)\n");
+        _exit(1);
+    }
     int ls = socket(AF_UNIX, XNSK_SOCKTYPE, 0);
     struct sockaddr_un sa = {.sun_family = AF_UNIX};
     snprintf(sa.sun_path, sizeof sa.sun_path, "%s", XNSK_SOCKET);

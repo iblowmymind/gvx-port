@@ -14,7 +14,7 @@
 #   1. fetches the GlobalView 2.1 and 2.3.3 CD images from bitsavers (or uses the
 #      ISO files / mounted or extracted CDs you name) and extracts them
 #   2. re-enacts the Xerox installer (XIST) for GlobalView 2.1 and the 2.3.3 upgrade with
-#      every application, with and without Shared Document Services (tools/mockinstall.py)
+#      every application, with and without Shared Document Services (mock/mockinstall.py)
 #   3. translates every SPARC/Solaris program and loadable application module of the install
 #      into native code (translator/: gvxtranslate)
 #   4. puts the release together in build/release/<id>: the pristine trees, the port's
@@ -87,7 +87,7 @@ mod_stamp() { cat "$REPO"/translator/*.[ch] "$REPO"/runtime/cpu.h | cksum | cut 
 mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_stamp)" ]; }
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
-    { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/tools \
+    { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/mock \
         "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/nethub "$REPO"/printd "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
         -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
 }
@@ -169,7 +169,7 @@ media() {   # var name bitsavers-file dir -> sets var to the extracted CD direct
     else 7z x -y -o"$dir" "$iso" >/dev/null 2>&1 || true; fi
     chmod -R u+w "$dir"
     # names that differ only in case, and the recording time zone (see the tool)
-    python3 "$REPO/tools/isofix.py" "$iso" "$dir" || die "isofix failed on $(basename "$iso")"
+    python3 "$REPO/mock/isofix.py" "$iso" "$dir" || die "isofix failed on $(basename "$iso")"
     touch "$dir/.extracted"
     eval "$1=\$dir"
 }
@@ -195,7 +195,7 @@ if ! stage_done pristine; then
     rm -rf "${PRISTINE:?}"; mkdir -p "$PRISTINE"
     for v in nosds sds; do
         opts=; [ $v = nosds ] && opts=--no-sds
-        python3 "$REPO/tools/mockinstall.py" --root "$PRISTINE/$v" --cd21 "$CD21/installdir.Solaris" \
+        python3 "$REPO/mock/mockinstall.py" --root "$PRISTINE/$v" --cd21 "$CD21/installdir.Solaris" \
             --cd233 "$CD233/English/installdir.Solaris" --license "$LICENSE" --sparc-tools "$BUILD/tools" \
             --log "$PRISTINE/mockinstall-$v.log" --owners "$PRISTINE/owners-$v" $opts > "$BUILD/mockinstall-$v.out"
         chmod -R u+rwX "$PRISTINE/$v"
@@ -226,9 +226,9 @@ cp "$BUILD/make/bin/gvxtranslate" "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxi
    "$BUILD/make/bin/gvxprintd" "$STAGE/port-services/bin/"
 [ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
     $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
-# the Solaris static-library members PCR's symbol search needs (tools/mksunlib.py)
+# the Solaris static-library members PCR's symbol search needs (mock/mksunlib.py)
 mkdir -p "$STAGE/sunlib"
-python3 "$REPO/tools/mksunlib.py" "$STAGE/sunlib" >/dev/null
+python3 "$REPO/mock/mksunlib.py" "$STAGE/sunlib" >/dev/null
 if [ -z "$NOMOD" ] && ! mod_done; then
     if stage_done modules; then say "The translator changed: translating the application modules again"
     else say "Translating the application modules (the longest step)"; fi

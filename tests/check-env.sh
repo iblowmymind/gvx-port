@@ -1,6 +1,7 @@
 #!/bin/sh
 # check-env.sh - every GVX_ environment variable the sources use is one of the documented
-# ones (docs/NOTES.md, "Environment variables").  Run by make test from the repository.
+# ones: it is in one of the lists below, and each of them is named in docs/NOTES.md
+# ("Environment variables").  Run by make test from the repository.
 #
 # The groups:
 #   user        set by the user: the install to use, and debugging that overrides the file
@@ -21,8 +22,8 @@ until=""
 cd "$(dirname "$0")/.." || exit 2
 known=" $(echo $user $internal $developer $build $test $until) "
 # a GVX_ name in a string or a shell expansion (macros and header guards are not quoted)
-used=$(find gvxctl runtime vfs xnskernel x8proxy gvsh printd nethub tools translator tests overlay packaging build.sh Makefile \
-           -type f \( -name '*.c' -o -name '*.h' -o -name '*.py' -o -name '*.sh' -o -name Makefile -o -name '*.sed' \
+used=$(find gvxctl runtime vfs xnskernel x8proxy gvsh printd nethub mock translator tests overlay packaging .github build.sh Makefile \
+           -type f \( -name '*.c' -o -name '*.h' -o -name '*.py' -o -name '*.sh' -o -name Makefile -o -name '*.sed' -o -name '*.yml' \
            -o ! -name '*.*' \) ! -name check-env.sh 2>/dev/null |
        xargs grep -ohE "[\"'\$]\{?GVX_[A-Z0-9_]+([^A-Za-z0-9_]|\$)" |
        sed -E 's/^[^G]*//; s/[^A-Z0-9_]$//' | sort -u)
@@ -33,5 +34,8 @@ for v in $used; do
     *) echo "check-env: $v is not a documented environment variable (tests/check-env.sh)"; bad=1 ;;
     esac
 done
-[ $bad = 0 ] && echo "check-env: $(echo $used | wc -w) GVX_ variables, all documented"
+for v in $known; do
+    grep -q "\b$v\b" docs/NOTES.md || { echo "check-env: $v is not named in docs/NOTES.md"; bad=1; }
+done
+[ $bad = 0 ] && echo "check-env: $(echo $used | wc -w) GVX_ variables used, all $(echo $known | wc -w) known ones documented"
 exit $bad

@@ -52,6 +52,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <unistd.h>
+#include "../vfs/layout.h"   /* (GVX_HOST_X11_DIR, GVX_HOST_X11_LOCK) */
 #include <X11/X.h>
 #include <X11/Xatom.h>
 #include <X11/Xauth.h>
@@ -1230,7 +1231,7 @@ static int connect_upstream(const char *dpy, uint8_t **aname, int *anl, uint8_t 
     if (!host[0] || !strcmp(host, "unix") || host[0] == '/') {
         struct sockaddr_un sa = {.sun_family = AF_UNIX};
         if (host[0] == '/') snprintf(sa.sun_path, sizeof sa.sun_path, "%s", host);   /* launchd (XQuartz) */
-        else snprintf(sa.sun_path, sizeof sa.sun_path, "/tmp/.X11-unix/X%d", num);
+        else snprintf(sa.sun_path, sizeof sa.sun_path, GVX_HOST_X11_DIR "/X%d", num);
         if (host[0] == '/') {
             /* "/private/tmp/com.apple.launchd.XXX/org.xquartz:0" */
             snprintf(sa.sun_path, sizeof sa.sun_path, "%s", dpy);
@@ -1405,13 +1406,13 @@ int main(int argc, char **argv)
     init_quartz_compat();
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_term); signal(SIGINT, on_term); signal(SIGHUP, on_term);
-    mkdir("/tmp/.X11-unix", 01777);
+    mkdir(GVX_HOST_X11_DIR, 01777);
     int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
     struct sockaddr_un sa = {.sun_family = AF_UNIX};
     for (int n = num >= 0 ? num : 20; n < 100; n++) {
         char lock[64];
-        snprintf(sa.sun_path, sizeof sa.sun_path, "/tmp/.X11-unix/X%d", n);
-        snprintf(lock, sizeof lock, "/tmp/.X%d-lock", n);
+        snprintf(sa.sun_path, sizeof sa.sun_path, GVX_HOST_X11_DIR "/X%d", n);
+        snprintf(lock, sizeof lock, GVX_HOST_X11_LOCK, n);
         /* a display in use has a lock file (an X server) or a socket someone listens on;
            a socket nobody answers on was left by a proxy that died, and is reused */
         if (num < 0 && (access(lock, F_OK) == 0 || (access(sa.sun_path, F_OK) == 0 && !stale_socket(sa.sun_path)))) continue;

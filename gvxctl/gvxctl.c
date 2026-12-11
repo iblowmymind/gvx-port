@@ -750,6 +750,54 @@ static int on_path(const char *prog)
     return 0;
 }
 
+#ifdef __APPLE__
+/* macOS: when the display is not up and XQuartz is installed, XQuartz is started (open -g
+   -a XQuartz, in the background) and gvxctl waits for it, up to 60 s.  With no DISPLAY,
+   the display is the one launchd hands out for XQuartz (launchctl getenv DISPLAY: its
+   socket path ending in org.xquartz:0). */
+static const char *xquartz_display(const char *dpy)
+{
+    static char d[512];
+    if (dpy && *dpy && display_up(dpy)) return dpy;
+    if (access("/Applications/Utilities/XQuartz.app", F_OK) < 0 && access("/Applications/XQuartz.app", F_OK) < 0)
+        return dpy;
+    say("starting XQuartz");
+    pid_t pid = fork();
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+        execlp("open", "open", "-g", "-a", "XQuartz", (char *)NULL);
+        _exit(127);
+    }
+    int st;
+    if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        say("XQuartz could not be started (open -a XQuartz)");
+        return dpy;
+    }
+    for (int i = 0; i < 120; i++) {
+        const char *try = dpy;
+        if (!try || !*try) {
+            FILE *f = popen("launchctl getenv DISPLAY 2>/dev/null", "r");
+            d[0] = 0;
+            if (f) {
+                if (!fgets(d, sizeof d, f)) d[0] = 0;
+                pclose(f);
+            }
+            d[strcspn(d, "\n")] = 0;
+            try = d;
+        }
+        if (*try && display_up(try)) {
+            say("XQuartz is up: display %s", try);
+            setenv("DISPLAY", try, 1);
+            return try;
+        }
+        usleep(500000);
+    }
+    say("XQuartz did not open a display within 60 s");
+    return dpy;
+}
+#endif
+
 static void start_display(const char *dpy)
 {
     if (!display_up(dpy)) die("cannot open the X display %s", dpy);
@@ -1179,6 +1227,9 @@ static int cmd_start(int argc, char **argv)
     }
     if (!nsw && *C.switches) sw[nsw++] = C.switches;   /* [session] switches */
     if (*C.display) dpy = dpy && *dpy ? dpy : C.display;
+#ifdef __APPLE__
+    dpy = xquartz_display(dpy);
+#endif
     if (!dpy || !*dpy) die("no X display (set DISPLAY or --display)");
     /* what would make the start fail half-way: checked before anything runs */
     if (!display_up(dpy)) die("cannot open the X display %s", dpy);

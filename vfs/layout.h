@@ -39,6 +39,13 @@ struct gvx_layout {
 
 /* Fill L for install directory HOME, release ID and variant; host_home may be NULL or ""
    (no home directory passthrough).  Returns 0, or -1 with errno (ENAMETOOLONG, EINVAL). */
+/* Paths of the mount table outside the install.  The guest's /tmp is run/tmp; the host's X
+   socket directory is passed through to the guest, and x8proxy (and Xlib) find the X
+   servers' sockets and lock files there. */
+#define GVX_GUEST_TMP "/tmp"
+#define GVX_HOST_X11_DIR "/tmp/.X11-unix"
+#define GVX_HOST_X11_LOCK "/tmp/.X%d-lock"
+
 int gvx_layout_init(struct gvx_layout *L, const char *home, const char *release_id, int sds, const char *host_home);
 /* one more host directory the guest sees as itself (an absolute path; one below a host
    passthrough already there adds nothing).  0, or -1 (ENOSPC, ENAMETOOLONG, EINVAL) */
