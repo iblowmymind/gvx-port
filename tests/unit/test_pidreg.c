@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <dirent.h>
 
 static char dir[512];
 
@@ -69,6 +70,82 @@ TEST(stale_entry_is_not_another_process)
     CHECK(stat(f, &sb) < 0);
 }
 
+static void reap_all(void)
+{
+    while (waitpid(-1, NULL, WNOHANG) > 0) { }
+}
+
+/* a child that tells the parent (over p) once it is set up */
+static void ready(int fd)
+{
+    if (write(fd, "r", 1) != 1) _exit(1);
+    close(fd);
+}
+
+TEST(end_all)
+{
+    int p[2];
+    REQUIRE(pipe(p) == 0);
+    /* 1: registered, ignores SIGTERM */
+    pid_t a = fork();
+    if (a == 0) {
+        close(p[0]);
+        signal(SIGTERM, SIG_IGN);
+        if (gvx_pid_register(dir, getpid()) < 0) _exit(1);
+        ready(p[1]);
+        for (;;) pause();
+    }
+    /* 2: double fork, the grandchild registers itself and outlives its parent */
+    pid_t b = fork();
+    if (b == 0) {
+        close(p[0]);
+        pid_t g = fork();
+        if (g == 0) {
+            if (gvx_pid_register(dir, getpid()) < 0) _exit(1);
+            ready(p[1]);
+            for (;;) pause();
+        }
+        _exit(0);
+    }
+    /* 3: a service's process group, whose second process is not registered */
+    pid_t c = fork();
+    if (c == 0) {
+        close(p[0]);
+        setpgid(0, 0);
+        pid_t g = fork();
+        if (g == 0) { ready(p[1]); for (;;) pause(); }
+        if (gvx_pid_register(dir, getpid()) < 0) _exit(1);
+        for (;;) pause();
+    }
+    setpgid(c, c);
+    close(p[1]);
+    char ch;
+    for (int i = 0; i < 3; i++) REQUIRE(read(p[0], &ch, 1) == 1);
+    close(p[0]);
+    CHECK(gvx_pid_alive(dir, a));
+    pid_t groups[1] = {c};
+    /* the caller is registered too, and is never signalled */
+    REQUIRE(gvx_pid_register(dir, getpid()) == 0);
+    CHECK_EQ(gvx_pid_end_all(dir, groups, 1, 300, reap_all), 0);
+    reap_all();
+    CHECK(kill(a, 0) < 0);
+    CHECK(kill(-c, 0) < 0);
+    CHECK_EQ(gvx_pid_signal_all(dir, 0), 0);
+    /* only the caller's entry is left */
+    char f[700];
+    snprintf(f, sizeof f, "%s/%d", dir, (int)getpid());
+    struct stat sb;
+    CHECK(stat(f, &sb) == 0);
+    gvx_pid_unregister(dir, getpid());
+    int n = 0;
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) if (e->d_name[0] != '.') n++;
+    if (d) closedir(d);
+    CHECK_EQ(n, 0);
+    (void)b;
+}
+
 int main(void)
 {
     const char *t = getenv("TMPDIR");
@@ -77,6 +154,7 @@ int main(void)
     RUN(start_time);
     RUN(register_and_signal);
     RUN(stale_entry_is_not_another_process);
+    RUN(end_all);
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd) != 0) return 2;

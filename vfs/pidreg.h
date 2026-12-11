@@ -21,4 +21,9 @@ int gvx_pid_alive(const char *dir, pid_t pid);
 /* send sig to every registered process that is still the one registered (except the
    caller), drop the entries of processes that are gone; returns how many were signalled */
 int gvx_pid_signal_all(const char *dir, int sig);
+/* end a session's processes: SIGTERM to the process groups in groups (the services, newest
+   last) and to every registered process, up to grace_ms for them to go, then SIGKILL until
+   none is left; reap (if given) collects the caller's children meanwhile.  Returns how
+   many are still there (0: all gone). */
+int gvx_pid_end_all(const char *dir, const pid_t *groups, int ngroups, int grace_ms, void (*reap)(void));
 #endif

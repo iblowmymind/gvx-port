@@ -420,6 +420,9 @@ TEST(host_and_plain_mounts)
     CHECK_EQ(vfs_resolve(V, "/dev/null", 0, &r), 0);
     CHECK_EQ(r.kind, VFS_DEV);
     CHECK_STREQ(r.host, "/dev/null");
+    /* the host's device directories: a terminal's /dev/pts/N (here /dev/fd/0) */
+    CHECK_EQ(vfs_resolve(V, "/dev/fd/0", 0, &r), 0);
+    CHECK_STREQ(r.host, "/dev/fd/0");
     teardown();
 }
 

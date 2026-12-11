@@ -111,3 +111,37 @@ int gvx_pid_signal_all(const char *dir, int sig)
     closedir(d);
     return n;
 }
+
+/* is a process group (or process) still there */
+static int group_alive(pid_t g)
+{
+    return g > 0 && (kill(-g, 0) == 0 || kill(g, 0) == 0);
+}
+
+int gvx_pid_end_all(const char *dir, const pid_t *groups, int ngroups, int grace_ms, void (*reap)(void))
+{
+    for (int i = ngroups - 1; i >= 0; i--)
+        if (group_alive(groups[i])) { kill(-groups[i], SIGTERM); kill(groups[i], SIGTERM); }
+    gvx_pid_signal_all(dir, SIGTERM);
+    int left = 0;
+    for (int t = 0; t <= grace_ms; t += 100) {
+        if (reap) reap();
+        left = gvx_pid_signal_all(dir, 0);
+        for (int i = 0; i < ngroups; i++) left += group_alive(groups[i]);
+        if (!left) return 0;
+        usleep(100000);
+    }
+    /* what ignores SIGTERM */
+    for (int round = 0; round < 50; round++) {
+        left = gvx_pid_signal_all(dir, SIGKILL);
+        for (int i = 0; i < ngroups; i++)
+            if (group_alive(groups[i])) { kill(-groups[i], SIGKILL); kill(groups[i], SIGKILL); left++; }
+        if (reap) reap();
+        if (!left) return 0;
+        usleep(100000);
+    }
+    if (reap) reap();
+    left = gvx_pid_signal_all(dir, 0);
+    for (int i = 0; i < ngroups; i++) left += group_alive(groups[i]);
+    return left;
+}

@@ -64,14 +64,17 @@ startgvx [-display host:n] [switches]   # start GlobalView
 |---|---|
 | (none) | Start GlobalView on `$DISPLAY` (macOS: XQuartz is started when `DISPLAY` is not set) |
 | `-display host:n` | Use this X display instead of `$DISPLAY` |
-| `-cleanup`, `-reset` | Clean up behind a running or crashed session. `-cleanup` also stops the XNS services, the File Service and `xnskernel` |
+| `-cleanup` | End the session and everything it started (the same as `gvxctl stop`) |
+| `-reset` | Clean up behind a crashed GlobalView |
 | `-quit` | Terminate a suspended GlobalView |
 | `-status` | Show the current GlobalView status |
 | `-terminate` | Terminate GlobalView and write an `XWSCrashSummary` with full thread stacks |
 | `-version` | Show the GlobalView version |
 | `-help`, `-usage` | GlobalView's own summary of these flags and switches |
-| `-fileservice` | Services Executive of the SDS File Service |
-| `-services [server/service]` | Services Executive of the SDS Clearinghouse, Mail and Print Services |
+| `-fileservice` | Administration of the SDS File Service (`58adm`; `gvxctl fileservice`); without a running session the network services are started for it |
+| `-services [server/service]` | Services Executive of the SDS Clearinghouse, Mail and Print Services (`gvxctl services`); GlobalView has to be running |
+
+`startgvx` is `gvxctl start`.  `gvxctl stop` ends a session (`--force` without waiting for it), `gvxctl status` tells whether one is running and cleans up behind one that was killed, `gvxctl sh` is a shell with GlobalView's view of the file system.
 
 Startup switches are single letters given together without a dash, for example `startgvx Nz`. They are case sensitive and all default to off:
 

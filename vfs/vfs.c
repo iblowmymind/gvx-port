@@ -412,6 +412,8 @@ static void ent_lookup(struct vfs *v, const struct dst *d, const char *name, str
     if (e->kind == VFS_DEV) {
         e->exists = 1; e->src = SRC_DEV; e->type = 'o';
         snprintf(e->host, sizeof e->host, "%s", e->guest);
+        /* the host's device directories (/dev/pts of a terminal's name, /dev/fd) */
+        if (stat(e->host, &st) == 0 && S_ISDIR(st.st_mode)) e->type = VFS_T_DIR;
         return;
     }
     if (!is_union(e->kind) && !d->synth) {
