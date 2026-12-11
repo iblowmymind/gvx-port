@@ -361,6 +361,14 @@ void vfs_free(struct vfs *v)
 void vfs_set_creds(struct vfs *v, uint32_t uid, uint32_t gid) { v->cuid = uid; v->cgid = gid; }
 int vfs_casefold_active(const struct vfs *v) { return v->cf != CF_OFF; }
 struct vfs_idx *vfs_index(const struct vfs *v) { return v->ix; }
+
+int vfs_idx_host(struct vfs *v, const struct vfs_ientry *e, char *out, size_t n)
+{
+    char g[PMAX];
+    if (!v->ix || !e || !vfs_idx_path(v->ix, e, g, sizeof g)) return -1;
+    layer_path(v, e, g, out, n);
+    return 0;
+}
 void vfs_set_trace(struct vfs *v, void (*fn)(const char *)) { v->trace = fn; }
 
 /* ------------------------------------------------------------------ directory states */

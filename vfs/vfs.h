@@ -117,6 +117,8 @@ void vfs_set_creds(struct vfs *v, uint32_t uid, uint32_t gid);
 int vfs_casefold_active(const struct vfs *v);
 /* the release index of a view (NULL: none) */
 struct vfs_idx *vfs_index(const struct vfs *v);
+/* the host file of an index entry of the view's release (its layer's file); -1 if none */
+int vfs_idx_host(struct vfs *v, const struct vfs_ientry *e, char *out, size_t n);
 
 /* the virtual working directory */
 int vfs_chdir(struct vfs *v, const char *path);

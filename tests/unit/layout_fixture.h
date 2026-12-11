@@ -9,8 +9,10 @@
  *               /opt/XSoft/etc/conf          text
  *               /scsx -> opt/XSoft/SDS/scsx  (guest symlink)
  *               /opt/XSoft/SDS/scsx/bin/srv  SPARC program with a twin
+ *               /opt/XSoft/SDS/scsx/FS/p10   SPARC program with a twin and fixval's stamp
  *   port-root:  /opt/XSoft/bin/pinned        pinned host-native program
- *               .gvx-native/opt/XSoft/bin/prog, .gvx-native/opt/XSoft/SDS/scsx/bin/srv
+ *               .gvx-native/opt/XSoft/bin/prog, .gvx-native/opt/XSoft/SDS/scsx/bin/srv,
+ *               .gvx-native/opt/XSoft/SDS/scsx/FS/p10
  *               /opt/XSoft/port/bin/gvsh     gvsh (LF_GVSH: the real one; else a stand-in)
  *               /bin -> usr/bin, /sbin/sh, /usr/bin/<command>, /usr/sbin/swap,
  *               /usr/ucb/echo: links to gvsh, as build.sh makes them
@@ -92,10 +94,13 @@ static inline void lf_init(struct lfix *f, int sds)
     chmod(lfp(f, "releases/r1/root/opt/XSoft/bin/cscript"), 0755);
     chmod(lfp(f, "releases/r1/root/opt/XSoft/bin/plain"), 0755);
     lf_bytes(lfp(f, "releases/r1/root/opt/XSoft/SDS/scsx/bin/srv"), lf_sparc_hdr, 20, "server body\n", 0755);
+    lf_bytes(lfp(f, "releases/r1/root/opt/XSoft/SDS/scsx/FS/p10"), lf_sparc_hdr, 20,
+             "file server body\n#VCS/00/58adm/FS/0053057381/........../\n", 0755);
     if (symlink("opt/XSoft/SDS/scsx", lfp(f, "releases/r1/root/scsx")) < 0) { perror("symlink"); exit(2); }
     lf_copy(lf_native(), lfp(f, "releases/r1/port-root/opt/XSoft/bin/pinned"), 0755);
     lf_copy(lf_native(), lfp(f, "releases/r1/port-root/.gvx-native/opt/XSoft/bin/prog"), 0755);
     lf_copy(lf_native(), lfp(f, "releases/r1/port-root/.gvx-native/opt/XSoft/SDS/scsx/bin/srv"), 0755);
+    lf_copy(lf_native(), lfp(f, "releases/r1/port-root/.gvx-native/opt/XSoft/SDS/scsx/FS/p10"), 0755);
 #ifdef LF_GVSH
     lf_copy(LF_GVSH, lfp(f, "releases/r1/port-root/opt/XSoft/port/bin/gvsh"), 0755);
 #else
@@ -114,6 +119,7 @@ static inline void lf_init(struct lfix *f, int sds)
              "/opt/XSoft/bin/prog 0 2 0755 program - .gvx-native/opt/XSoft/bin/prog\n"
              "/opt/XSoft/bin/notwin 0 2 0755 program - -\n"
              "/opt/XSoft/SDS/scsx/bin/srv 0 5 04755 program - .gvx-native/opt/XSoft/SDS/scsx/bin/srv\n"
+             "/opt/XSoft/SDS/scsx/FS/p10 0 5 0755 program - .gvx-native/opt/XSoft/SDS/scsx/FS/p10\n"
              "/opt/XSoft/bin/pinned 0 0 04755 program pinned -\n");
     struct vfs_build_layer layers[2];
     char l0[600], l1[600], a[600], out[600], err[512];

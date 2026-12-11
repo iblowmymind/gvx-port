@@ -55,6 +55,63 @@ static int twin_of(const struct gvx_layout *L, struct vfs_idx *ix, const struct 
     return is_exec(out);
 }
 
+/* fixval's stamp: the File Service's integrity tool rewrites the last line of each program
+   it checks, "#VCS/<nn>/<name>/<class>/<checksum>/..../" followed by a newline, in place
+   (same length).  The offset of the stamp in the file at fd (size bytes), or -1 */
+static long vcs_stamp(int fd, uint64_t size)
+{
+    unsigned char t[512];
+    size_t n = size < sizeof t ? (size_t)size : sizeof t;
+    if (n < 8 || pread(fd, t, n, (off_t)(size - n)) != (ssize_t)n) return -1;
+    size_t end = n;
+    if (t[end - 1] == '\n') end--;
+    if (!end || t[end - 1] != '/') return -1;
+    for (size_t i = end; i-- > 0;) {
+        if (t[i] < 0x20 || t[i] > 0x7e) return -1;
+        if (i + 5 <= end && !memcmp(t + i, "#VCS/", 5)) return (long)(size - n + i);
+    }
+    return -1;
+}
+
+/* are files a and b the same up to offset len */
+static int same_prefix(int a, int b, long len)
+{
+    static unsigned char x[65536], y[65536];
+    for (off_t o = 0; o < len;) {
+        size_t k = (size_t)(len - o) < sizeof x ? (size_t)(len - o) : sizeof x;
+        if (pread(a, x, k, o) != (ssize_t)k || pread(b, y, k, o) != (ssize_t)k || memcmp(x, y, k)) return 0;
+        o += (off_t)k;
+    }
+    return 1;
+}
+
+/* a copy of a release program that fixval stamped again (the File Service's Install
+   Service copies FS/p10.v5 to bin/p10.v5, then fixval stamps the copy): the release
+   program with a twin that has the same size and the same bytes before its own stamp */
+static int stamped_copy(struct vfs *v, const struct gvx_layout *L, const char *host, struct gvx_exec *x)
+{
+    struct vfs_idx *ix = vfs_index(v);
+    int fd = open(host, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct stat st;
+    long at = fstat(fd, &st) == 0 ? vcs_stamp(fd, (uint64_t)st.st_size) : -1;
+    int found = 0;
+    uint32_t ne = at < 0 ? 0 : vfs_idx_count(ix);
+    for (uint32_t i = 0; i < ne && !found; i++) {
+        const struct vfs_ientry *e = vfs_idx_entry(ix, i);
+        if (e->type != VFS_T_FILE || !e->native || e->size != (uint64_t)st.st_size) continue;
+        char lh[VFS_PATH_MAX];
+        if (vfs_idx_host(v, e, lh, sizeof lh) < 0) continue;
+        int lf = open(lh, O_RDONLY | O_CLOEXEC);
+        if (lf < 0) continue;
+        if (vcs_stamp(lf, e->size) == at && same_prefix(fd, lf, at) && twin_of(L, ix, e, x->path, sizeof x->path))
+            found = 1;
+        close(lf);
+    }
+    close(fd);
+    return found;
+}
+
 /* a SPARC program: where its native code is */
 static int sparc(struct vfs *v, const struct gvx_layout *L, const struct vfs_res *r, struct gvx_exec *x)
 {
@@ -81,6 +138,7 @@ static int sparc(struct vfs *v, const struct gvx_layout *L, const struct vfs_res
             }
         }
     }
+    if (ix && stamped_copy(v, L, r->host, x)) { x->via = GVX_VIA_STAMPED; return 0; }
     if (gvx_sha1_file(r->host, x->sha1) < 0) return -1;
     if (L) {
         if ((size_t)snprintf(x->path, sizeof x->path, "%s/native-cache/exec/%s", L->release, x->sha1) < sizeof x->path &&
