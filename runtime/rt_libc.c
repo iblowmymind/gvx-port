@@ -2043,9 +2043,12 @@ static uint32_t t_seekdir(CPU *C)
     RETURN(0);
 }
 
-/* ndbm: a key/value file of its own (<file>.db: records of key length, value length, key,
+/* ndbm: a key/value file of its own (<file>.dir: records of key length, value length, key,
    value), read whole and rewritten by every change.  The File Service keeps small tables in
-   it.  datum results are returned like a struct (caller's [%sp+64]).  The handle is a guest
+   it.  The file names are Solaris ndbm's, <file>.dir and <file>.pag: fsadm5 checks that both
+   exist before it brings a volume online ("Volume could not be brought online.  Scavenging
+   may be required.").  Earlier builds named the records file <file>.db; it is renamed on
+   open.  datum results are returned like a struct (caller's [%sp+64]).  The handle is a guest
    DBM whose first words are dbm_dirf and dbm_pagf, as the File Service locks the database
    with fcntl on dbm_pagf: the descriptor of <file>.pag, an empty file that is never replaced.
    Another process may have rewritten the file, so it is read again when it has changed. */
@@ -2110,17 +2113,22 @@ static uint32_t datum_ret(CPU *C, const uint8_t *p, uint32_t n)
 static uint32_t t_dbm_open(CPU *C)
 {
     char gp[2048], hb[4096];
-    snprintf(gp, sizeof gp, "%s.db", gstr(A(0)));
+    snprintf(gp, sizeof gp, "%s.dir", gstr(A(0)));
     int fl = SA(1);
     const char *hp = rt_hpath(gp, hb, sizeof hb);
     char pag[4100];
+    if (access(hp, F_OK) < 0) {
+        snprintf(pag, sizeof pag, "%.*s.db", (int)strlen(hp) - 4, hp);
+        if (rename(pag, hp) == 0) goto have;
+    }
     if (access(hp, F_OK) < 0) {
         if (!(fl & 0x100 /* O_CREAT */)) return fail_null(C, ENOENT);
         int fd = open(hp, O_WRONLY | O_CREAT, SA(2) & 0777);
         if (fd < 0) return fail_null(C, errno);
         close(fd);
     }
-    snprintf(pag, sizeof pag, "%.*s.pag", (int)strlen(hp) - 3, hp);
+have:
+    snprintf(pag, sizeof pag, "%.*s.pag", (int)strlen(hp) - 4, hp);
     int fd = open(pag, O_RDWR | O_CREAT, 0666);
     if (fd < 0) fd = open(pag, O_RDONLY);
     if (fd < 0) return fail_null(C, errno);
