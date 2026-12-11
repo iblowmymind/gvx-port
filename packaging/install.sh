@@ -99,16 +99,16 @@ mkdir -p "$BIN"; BIN=$(cd "$BIN" && pwd)
 # ------------------------------------------------------------------ prerequisites
 say "Checking prerequisites"
 miss=
-for c in python3 csh xdpyinfo xprop xmodmap xset xrdb xhost; do
+for c in csh xdpyinfo xprop xmodmap xset xrdb xhost; do
     command -v $c >/dev/null 2>&1 || miss="$miss $c"
 done
 if [ -n "$miss" ]; then
     echo "missing:$miss"
     if [ "$OS" = Darwin ]; then
-        echo "Install XQuartz (https://www.xquartz.org) and Python 3 (xcode-select --install)."
+        echo "Install XQuartz (https://www.xquartz.org)."
     else
-        echo "Debian/Ubuntu: sudo apt install python3 csh x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi"
-        echo "Fedora:        sudo dnf install python3 tcsh xorg-x11-utils xorg-x11-server-utils xorg-x11-fonts-75dpi xorg-x11-fonts-100dpi"
+        echo "Debian/Ubuntu: sudo apt install csh x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi"
+        echo "Fedora:        sudo dnf install tcsh xorg-x11-utils xorg-x11-server-utils xorg-x11-fonts-75dpi xorg-x11-fonts-100dpi"
     fi
     die "install the missing programs and run install.sh again"
 fi

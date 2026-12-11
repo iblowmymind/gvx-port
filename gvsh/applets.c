@@ -105,6 +105,82 @@ int applet_uname(const char *opts, const char *node, char *out, size_t n)
     return (int)(o < n ? o : n - 1);
 }
 
+/* ------------------------------------------------------------------ lpstat, cancel */
+static int is_printer(const char *name, const char *const *pr, int np)
+{
+    for (int i = 0; i < np; i++) if (!strcmp(name, pr[i])) return 1;
+    return 0;
+}
+
+#define APPEND(...) do { if (o < n) o += (size_t)snprintf(out + o, n - o, __VA_ARGS__); } while (0)
+int applet_lpstat(int argc, char **argv, const char *const *pr, int np, const char *date, int *status, char *out, size_t n)
+{
+    size_t o = 0;
+    out[0] = 0;
+    *status = 0;
+    /* no option, -o and -u list the queued requests, of which there are none; a list after
+       -a, -p, -v ("a,b", "a b", "all") picks printers */
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (a[0] != '-' || !a[1]) continue;
+        for (const char *c = a + 1; *c; c++) {
+            char k = *c;
+            const char *list = NULL;
+            if (strchr("apvou", k)) {
+                if (c[1]) list = c + 1;
+                else if (i + 1 < argc && argv[i + 1][0] != '-') list = argv[++i];
+            }
+            if (k == 'r' || k == 's' || k == 't') APPEND("scheduler is running\n");
+            if (k == 'd' || k == 's' || k == 't') {
+                if (np) APPEND("system default destination: %s\n", pr[0]);
+                else APPEND("no system default destination\n");
+            }
+            if (k == 'a' || k == 'p' || k == 'v' || k == 's' || k == 't') {
+                char names[1024];
+                const char *want[64];
+                int nw = 0;
+                if (list && *list && strcmp(list, "all")) {
+                    snprintf(names, sizeof names, "%s", list);
+                    for (char *t = strtok(names, ", "); t && nw < 64; t = strtok(NULL, ", ")) want[nw++] = t;
+                } else for (int p = 0; p < np && p < 64; p++) want[nw++] = pr[p];
+                for (int w = 0; w < nw; w++) {
+                    if (!is_printer(want[w], pr, np)) {
+                        APPEND("UX:lpstat: ERROR: \"%s\" is not a request id or a printer.\n", want[w]);
+                        *status = 1;
+                        continue;
+                    }
+                    if (k == 'v' || k == 's' || k == 't') APPEND("device for %s: /dev/null\n", want[w]);
+                    if (k == 'a' || k == 't') APPEND("%s accepting requests since %s\n", want[w], date);
+                    if (k == 'p' || k == 't') APPEND("printer %s idle.  enabled since %s. available.\n", want[w], date);
+                }
+            }
+            if (list) break;
+        }
+    }
+    return (int)(o < n ? o : n - 1);
+}
+
+int applet_cancel(int argc, char **argv, const char *const *pr, int np, int *status, char *out, size_t n)
+{
+    size_t o = 0;
+    out[0] = 0;
+    *status = 0;
+    if (argc < 2) {
+        APPEND("UX:cancel: ERROR: Incorrect usage.\n\tusage: cancel [request-ids] [printers]\n");
+        *status = 1;
+    }
+    for (int i = 1; i < argc; i++) {
+        if (argv[i][0] == '-') continue;
+        if (is_printer(argv[i], pr, np)) APPEND("UX:cancel: WARNING: No request is printing on %s.\n", argv[i]);
+        else {
+            APPEND("UX:cancel: WARNING: Request \"%s\" doesn't exist.\n", argv[i]);
+            *status = 1;
+        }
+    }
+    return (int)(o < n ? o : n - 1);
+}
+#undef APPEND
+
 /* ------------------------------------------------------------------ ps */
 int applet_ps_header(int full, char *out, size_t n)
 {

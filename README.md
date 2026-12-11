@@ -12,6 +12,7 @@ it. A small runtime then provides the Solaris system calls, signals, STREAMS and
   `sudo apt install clang python3 curl csh libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev`
 * **macOS**: Xcode command line tools (`xcode-select --install`), Python 3 and
   [XQuartz](https://www.xquartz.org).
+* Python 3 is needed to build only; an installed release has no Python.
 * A GlobalView for X license.dat file, without it it will run in a 6-day grace period. After the grace period programs will no longer start.
 
 ## Installation
@@ -127,7 +128,7 @@ The same file holds the other settings: `[session]` (SDS, default boot switches,
 
 ### Printing
 
-You may either use the Local Printer (emulated LJ3, uses Interpress fonts, prints to a system printer dialog) or a UNIX Printer (uses PostScript fonts, worse quality).
+You may either use the Local Printer (emulated LJ3, uses Interpress fonts, makes a PDF) or a UNIX Printer (uses PostScript fonts, worse quality; GlobalView_PDF makes a PDF with Ghostscript, a host printer named in `[printing] printer` gets the PostScript).
 
 **The local printer is recommended.**
 
@@ -139,7 +140,7 @@ To set it up:
 5. Open it and navigate to "InterpressPrinterFonts".
 6. From the root of the folder and all the subfolders, copy all the files (except the YMTRANS.TBL's) into the FNT dir.
 7. Click "Save Directory" and wait for "Font processing completed." on the Printing System Administration window.
-8. You may now print documents to the emulated LJ3, they will be saved to the desktop as PDFs and the system printer dialog will open! You may also customize the paper size from Printer Media tab of Printing System Administration.
+8. You may now print documents to the emulated LJ3.  Each job becomes a PDF in `data/port-services/print-jobs` under the installation directory; `[printing] action` says what happens next: `open` (the Linux default: your PDF viewer), `dialog` (the macOS default: the system print dialog), `save` (moved to your Desktop) or `lp` (printed with the host's `lp`).  You may also customize the paper size from Printer Media tab of Printing System Administration.
 
 ### Keyboard
 

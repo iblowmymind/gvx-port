@@ -118,8 +118,59 @@ TEST(sort_keys)
     CHECK_EQ(applet_sort_args(2, a5, o, b, 8), -1);
 }
 
+TEST(lpstat)
+{
+    const char *pr[] = {"GlobalView_PDF", "office"};
+    const char *date = "Mon Dec 07 10:00:00 2026";
+    int st;
+    char *a1[] = {"lpstat", NULL};
+    CHECK_EQ(applet_lpstat(1, a1, pr, 2, date, &st, out, sizeof out), 0);
+    CHECK_EQ(st, 0);
+    char *a2[] = {"lpstat", "-d", NULL};
+    applet_lpstat(2, a2, pr, 2, date, &st, out, sizeof out);
+    CHECK_STREQ(out, "system default destination: GlobalView_PDF\n");
+    char *a3[] = {"lpstat", "-p", "office", NULL};
+    applet_lpstat(3, a3, pr, 2, date, &st, out, sizeof out);
+    CHECK_STREQ(out, "printer office idle.  enabled since Mon Dec 07 10:00:00 2026. available.\n");
+    char *a4[] = {"lpstat", "-rpGlobalView_PDF,office", "-a", NULL};
+    applet_lpstat(3, a4, pr, 2, date, &st, out, sizeof out);
+    CHECK_STREQ(out, "scheduler is running\n"
+                     "printer GlobalView_PDF idle.  enabled since Mon Dec 07 10:00:00 2026. available.\n"
+                     "printer office idle.  enabled since Mon Dec 07 10:00:00 2026. available.\n"
+                     "GlobalView_PDF accepting requests since Mon Dec 07 10:00:00 2026\n"
+                     "office accepting requests since Mon Dec 07 10:00:00 2026\n");
+    CHECK_EQ(st, 0);
+    char *a5[] = {"lpstat", "-v", "nosuch", NULL};
+    applet_lpstat(3, a5, pr, 2, date, &st, out, sizeof out);
+    CHECK_STREQ(out, "UX:lpstat: ERROR: \"nosuch\" is not a request id or a printer.\n");
+    CHECK_EQ(st, 1);
+    char *a6[] = {"lpstat", "-s", NULL};
+    applet_lpstat(2, a6, pr, 1, date, &st, out, sizeof out);
+    CHECK_STREQ(out, "scheduler is running\nsystem default destination: GlobalView_PDF\n"
+                     "device for GlobalView_PDF: /dev/null\n");
+}
+
+TEST(cancel)
+{
+    const char *pr[] = {"GlobalView_PDF"};
+    int st;
+    char *a1[] = {"cancel", "GlobalView_PDF", NULL};
+    applet_cancel(2, a1, pr, 1, &st, out, sizeof out);
+    CHECK_STREQ(out, "UX:cancel: WARNING: No request is printing on GlobalView_PDF.\n");
+    CHECK_EQ(st, 0);
+    char *a2[] = {"cancel", "GlobalView_PDF-12", NULL};
+    applet_cancel(2, a2, pr, 1, &st, out, sizeof out);
+    CHECK_STREQ(out, "UX:cancel: WARNING: Request \"GlobalView_PDF-12\" doesn't exist.\n");
+    CHECK_EQ(st, 1);
+    char *a3[] = {"cancel", NULL};
+    applet_cancel(1, a3, pr, 1, &st, out, sizeof out);
+    CHECK_EQ(st, 1);
+}
+
 int main(void)
 {
+    RUN(lpstat);
+    RUN(cancel);
     RUN(sort_keys);
     RUN(uname);
     RUN(ps);

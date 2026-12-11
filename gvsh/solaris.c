@@ -21,6 +21,7 @@
 #include <sys/sem.h>
 #include <sys/shm.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #include <mach/mach.h>
@@ -124,38 +125,96 @@ static int ipcrm_cmd(int argc, char **argv)
 }
 
 /* ------------------------------------------------------------------ lp, lpstat, cancel */
-/* lp: the port's LP print service (port-services/tools/gvx-lp.py, until gvxprintd);
-   lpstat, cancel: the host's CUPS commands when there are any */
-static int lp_cmd(const char *name, int argc, char **argv)
+/* UNIX Printing's destinations, as gvxctl lists them in /etc/lp/printers: GlobalView_PDF
+   and the host printer [printing] printer names */
+static int printers(const char **pr)
+{
+    int n = 0;
+    pr[n++] = "GlobalView_PDF";
+    const char *h = getenv("GVX_PRINTER");
+    if (h && *h && strcmp(h, pr[0])) pr[n++] = h;
+    return n;
+}
+
+/* lp: gvxprintd lp (port-services/bin), the job on its standard input: the files named are
+   the guest's, read here */
+static int lp_cmd(int argc, char **argv)
 {
     static char *av[1024];
-    int k = 0;
-    if (!strcmp(name, "lp")) {
-        struct gvx_layout L;
-        char tool[VFS_PATH_MAX];
-        if (gvx_layout_from_env(&L) != 1) { fprintf(stderr, "lp: not in a GlobalView session\n"); return 1; }
-        gvx_layout_path(&L, L.release, "port-services/tools/gvx-lp.py", tool, sizeof tool);
-        av[k++] = "python3";
-        av[k++] = "-B";                 /* no byte code written into the release */
-        av[k++] = tool;
-        for (int i = 1; i < argc && k < 1023; i++) av[k++] = argv[i];
-        av[k] = NULL;
-        execvp("python3", av);
-        perror("lp: python3");
+    const char *files[256];
+    int k = 0, nf = 0;
+    struct gvx_layout L;
+    char tool[VFS_PATH_MAX];
+    if (gvx_layout_from_env(&L) != 1) { fprintf(stderr, "lp: not in a GlobalView session\n"); return 1; }
+    gvx_layout_path(&L, L.release, "port-services/bin/gvxprintd", tool, sizeof tool);
+    av[k++] = "gvxprintd";
+    av[k++] = "lp";
+    for (int i = 1; i < argc && k < 1022; i++) {
+        const char *a = argv[i];
+        if (a[0] == '-' && a[1]) {
+            av[k++] = argv[i];
+            if (strchr("dntoqPTyHfS", a[1]) && !a[2] && i + 1 < argc) av[k++] = argv[++i];
+        } else if (nf < 256) files[nf++] = a;
+    }
+    av[k] = NULL;
+    fflush(stdout);
+    if (!nf) {
+        execv(tool, av);
+        fprintf(stderr, "lp: %s: %s\n", tool, strerror(errno));
         return 1;
     }
-    static const char *const dirs[] = {"/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", NULL};
-    for (int i = 0; dirs[i]; i++) {
-        char p[256];
-        snprintf(p, sizeof p, "%s/%s", dirs[i], name);
-        if (access(p, X_OK) == 0) {
-            av[k++] = p;
-            for (int j = 1; j < argc && k < 1023; j++) av[k++] = argv[j];
-            av[k] = NULL;
-            execv(p, av);
+    for (int i = 0; i < nf; i++)            /* (Solaris lp refuses the job if one is missing) */
+        if (gvx_r_access(files[i], R_OK) < 0) {
+            fprintf(stderr, "UX:lp: ERROR: Cannot access the file %s\n", files[i]);
+            return 1;
         }
+    int p[2];
+    if (pipe(p) < 0) { perror("lp"); return 1; }
+    pid_t pid = fork();
+    if (pid < 0) { perror("lp"); return 1; }
+    if (!pid) {
+        dup2(p[0], 0);
+        close(p[0]);
+        close(p[1]);
+        execv(tool, av);
+        fprintf(stderr, "lp: %s: %s\n", tool, strerror(errno));
+        _exit(1);
     }
-    return 0;
+    close(p[0]);
+    signal(SIGPIPE, SIG_IGN);
+    char b[65536];
+    for (int i = 0; i < nf; i++) {
+        FILE *f = gvx_r_fopen(files[i], "r");
+        size_t r;
+        while (f && (r = fread(b, 1, sizeof b, f)) > 0)
+            if (write(p[1], b, r) != (ssize_t)r) break;
+        if (f) fclose(f);
+    }
+    close(p[1]);
+    int st;
+    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return 1;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+}
+
+static int lpstat_cmd(int argc, char **argv)
+{
+    const char *pr[2];
+    int np = printers(pr), st;
+    char date[64];
+    time_t now = time(NULL);
+    strftime(date, sizeof date, "%a %b %d %H:%M:%S %Y", localtime(&now));
+    applet_lpstat(argc, argv, pr, np, date, &st, out, sizeof out);
+    fputs(out, st ? stderr : stdout);
+    return fflush(stdout) ? 1 : st;
+}
+
+static int cancel_cmd(int argc, char **argv)
+{
+    const char *pr[2];
+    int np = printers(pr), st;
+    applet_cancel(argc, argv, pr, np, &st, out, sizeof out);
+    fputs(out, stderr);
+    return st;
 }
 
 /* ------------------------------------------------------------------ uname, date */
@@ -486,7 +545,9 @@ int gvsh_solaris(const char *name, int argc, char **argv)
     if (!strcmp(name, "autopush")) return 0;    /* xnskernel applies the autopush configuration itself */
     if (!strcmp(name, "umount")) return 0;
     if (!strcmp(name, "line")) return line_cmd();
-    if (!strcmp(name, "lp") || !strcmp(name, "lpstat") || !strcmp(name, "cancel")) return lp_cmd(name, argc, argv);
+    if (!strcmp(name, "lp")) return lp_cmd(argc, argv);
+    if (!strcmp(name, "lpstat")) return lpstat_cmd(argc, argv);
+    if (!strcmp(name, "cancel")) return cancel_cmd(argc, argv);
     for (unsigned i = 0; i < sizeof applets / sizeof *applets; i++)
         if (!strcmp(name, applets[i].name)) return applets[i].fn(argc, argv);
     return -1;

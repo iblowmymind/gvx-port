@@ -28,8 +28,8 @@ if [ -n "$bad" ]; then
 fi
 pass "data/root holds only the expected files ($wh newAppls whiteouts)"
 
-# the installed release is read-only for sessions: nothing is written into it (Python
-# byte code of the translator and tools included)
+# the installed release is read-only for sessions: nothing is written into it (and there is
+# no Python byte code: the release has no Python)
 rel=$(cd "$GVX_HOME/releases/current" 2>/dev/null && pwd -P)
 [ -n "$rel" ] || fail "no releases/current"
 w=$(find "$rel" \( -name __pycache__ -o \( -newer "$rel/release.info" ! -type d \) \) -print 2>/dev/null | head -n 20)

@@ -41,6 +41,14 @@ int applet_banner(const char *text, char *out, size_t n);
 
 /* ifconfig IFACE: the XNS interface le0 is up; any other: -1 (no such interface) */
 int applet_ifconfig(const char *iface, char *out, size_t n);
+/* lpstat: the LP print service's state as Solaris prints it.  The printers are UNIX
+   Printing's destinations (the first is the default); jobs are handed to gvxprintd at once,
+   so no request is ever queued.  Options: -r -d -s -t -a -p -v -o -u (a list after -a, -p,
+   -v, -o picks printers).  Returns the length written; *status is lpstat's exit status. */
+int applet_lpstat(int argc, char **argv, const char *const *printers, int nprinters, const char *date, int *status,
+                  char *out, size_t n);
+/* cancel ID|PRINTER ...: nothing is queued; the messages go to out, *status as cancel's */
+int applet_cancel(int argc, char **argv, const char *const *printers, int nprinters, int *status, char *out, size_t n);
 /* sort: Solaris' obsolete key options (+POS1 [-POS2], fields and characters counted from 0)
    as -k options (counted from 1), for a sort that has only those; the other arguments as
    they are.  bufs holds the new options (max entries of 32 bytes).  Returns the new argc

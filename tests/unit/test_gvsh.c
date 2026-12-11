@@ -276,6 +276,26 @@ TEST(outside_a_session)
     CHECK_STREQ(out, want);
 }
 
+/* lp, lpstat, cancel: lp hands the guest's files to the release's gvxprintd lp (here a
+   stand-in that shows what it gets) on its standard input */
+TEST(lp_commands)
+{
+    char out[4096];
+    fx_write(lfp(&F, "releases/r1/port-services/bin/gvxprintd"), "#!/bin/sh\necho \"args: $*\"\ncat\n");
+    chmod(lfp(&F, "releases/r1/port-services/bin/gvxprintd"), 0755);
+    CHECK_EQ(RUNG(out, "lp", "-c", "-d", "GlobalView_PDF", "-n1", "/opt/XSoft/etc/conf", "/opt/XSoft/etc/conf"), 0);
+    CHECK_STREQ(out, "args: lp -c -d GlobalView_PDF -n1\nconf\nconf\n");
+    CHECK_EQ(SH(out, "echo job | lp -t title"), 0);
+    CHECK_STREQ(out, "args: lp -t title\njob\n");
+    CHECK_EQ(RUNG(out, "lp", "/opt/XSoft/etc/nosuch"), 1);
+    CHECK_STREQ(out, "UX:lp: ERROR: Cannot access the file /opt/XSoft/etc/nosuch\n");
+    CHECK_EQ(RUNG(out, "lpstat", "-d"), 0);
+    CHECK_STREQ(out, "system default destination: GlobalView_PDF\n");
+    CHECK_EQ(RUNG(out, "lpstat"), 0);
+    CHECK_STREQ(out, "");
+    CHECK_EQ(RUNG(out, "cancel", "GlobalView_PDF-1"), 1);
+}
+
 int main(void)
 {
     if (!realpath(GVSH_BIN, gvsh)) { perror(GVSH_BIN); return 2; }
@@ -290,6 +310,7 @@ int main(void)
     RUN(xerox_command_lines);
     RUN(startgvx);
     RUN(outside_a_session);
+    RUN(lp_commands);
     lf_cleanup(&F);
     return harness_done();
 }
