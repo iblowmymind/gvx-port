@@ -106,6 +106,8 @@ void vfs_free(struct vfs *v);
 /* the virtual credentials new files get (the calling process's effective ids) */
 void vfs_set_creds(struct vfs *v, uint32_t uid, uint32_t gid);
 int vfs_casefold_active(const struct vfs *v);
+/* the release index of a view (NULL: none) */
+struct vfs_idx *vfs_index(const struct vfs *v);
 
 /* the virtual working directory */
 int vfs_chdir(struct vfs *v, const char *path);

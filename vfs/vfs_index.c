@@ -174,6 +174,8 @@ static int bwalk(struct bctx *c, struct bnode *dir, const char *rel_disk, const 
     int rc = 0;
     while (rc == 0 && (de = readdir(d))) {
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        /* port-root's native builds of SPARC programs: not part of the guest's view */
+        if (!*rel_disk && !strcmp(de->d_name, VFS_NATIVE_DIR)) continue;
         char tname[256];
         const char *name = de->d_name;
         if (vfs_name_decode(de->d_name, tname, sizeof tname)) name = tname;
