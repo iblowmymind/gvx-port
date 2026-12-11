@@ -140,12 +140,22 @@ fetch() {   # name file -> $MEDIA/file
     done
     die "could not download $2 from bitsavers; download it yourself and pass the ISO with --cd..."
 }
+# the CD images are pinned by their sha256 (packaging/media.sha256); an image file with a
+# pinned name must match it
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+verify_media() {
+    [ -f "$1" ] || return 0
+    want=$(awk -v n="$(basename "$1")" '$2 == n {print $1}' "$REPO/packaging/media.sha256")
+    [ -n "$want" ] || return 0
+    [ "$(sha256 "$1")" = "$want" ] || die "$1 does not match its pinned sha256 (packaging/media.sha256)"
+}
 media() {   # var name bitsavers-file dir -> sets var to the extracted CD directory
     eval "src=\${$1}"
     dir=$MEDIA/$4
     if [ -n "$src" ] && [ -d "$src" ]; then eval "$1=\$(cd \"\$src\" && pwd)"; return; fi
     if [ -f "$dir/.extracted" ] && [ -z "$FORCE" ]; then eval "$1=\$dir"; return; fi
     if [ -z "$src" ]; then fetch "$2" "$3"; src=$MEDIA/$3; fi
+    verify_media "$src"
     iso=$src
     case "$src" in *.gz)
         iso=$MEDIA/$4.iso
