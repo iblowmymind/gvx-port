@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #ifndef GVXIDX_BIN
@@ -76,6 +77,8 @@ static void make_release(const char *dist, const char *id, const char *platform,
     snprintf(p, sizeof p, "%s/root/opt/XSoft/bin/prog", r); put(p, "#!/bin/sh\necho prog\n", 0755);
     snprintf(p, sizeof p, "%s/root/opt/XSoft/a.link", r);
     if (symlink("a.txt", p) < 0) perror("symlink");
+    struct timeval old[2] = {{924739200, 0}, {924739200, 0}};
+    lutimes(p, old);
     snprintf(p, sizeof p, "%s/port-root/etc/motd", r); put(p, motd, 0644);
     snprintf(p, sizeof p, "%s/port-services/bin/gvxctl", r); put(p, "(the program)\n", 0755);
     snprintf(p, sizeof p, "%s/native-cache/exec", r); mkdirs(p);
@@ -223,6 +226,16 @@ TEST(add_use_remove)
     snprintf(p, sizeof p, "%s/releases/1.0-test/port-root/etc/motd", home);
     REQUIRE(stat(p, &st) == 0);
     CHECK((st.st_mode & 0222) == 0);
+    /* nothing of it is newer than in the source (the links included) */
+    struct stat a, b;
+    snprintf(p, sizeof p, "%s/releases/1.0-test/root/opt/XSoft/a.link", home);
+    snprintf(t, sizeof t, "%s/release/1.0-test/root/opt/XSoft/a.link", d1);
+    REQUIRE(lstat(p, &a) == 0 && lstat(t, &b) == 0);
+    CHECK_EQ(a.st_mtime, b.st_mtime);
+    snprintf(p, sizeof p, "%s/releases/1.0-test/port-root/etc/motd", home);
+    snprintf(t, sizeof t, "%s/release/1.0-test/port-root/etc/motd", d1);
+    REQUIRE(lstat(p, &a) == 0 && lstat(t, &b) == 0);
+    CHECK_EQ(a.st_mtime, b.st_mtime);
     snprintf(p, sizeof p, "%s/releases/1.0-test", home);
     snprintf(t, sizeof t, "%s/v2.json", base);
     char vid[256], plat[64];
