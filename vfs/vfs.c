@@ -826,7 +826,17 @@ static int copy_up(struct vfs *v, struct dst *d, struct ent *e, int empty)
         fchmod(fd, (m.mode & 0777) | 0600);
         close(fd);
         vfs_meta_set(tmp, &m);
-        if (link(tmp, final) < 0 && errno != EEXIST) { int er = errno; unlink(tmp); errno = er; return -1; }
+        /* (an entry there already: another process's copy, kept; or a stale shadow, a copy
+           made under another release, which this copy replaces) */
+        if (link(tmp, final) < 0) {
+            int er = errno;
+            if (er != EEXIST || (stale(e->il, final) && rename(tmp, final) < 0)) {
+                if (er == EEXIST) er = errno;
+                unlink(tmp);
+                errno = er;
+                return -1;
+            }
+        }
         unlink(tmp);
     } else { errno = EPERM; return -1; }
     tr(v, "copy-up", e->guest, e->src == SRC_GEN ? "gen" : "index", final);

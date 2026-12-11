@@ -4,15 +4,18 @@
 # differs from A in
 #   - one rewritten Xerox script: port-root's XWSScript (GlobalView proper's start script)
 #     also writes "upgrade-test-B" to $XWS_TOPDIR/misc/upgrade-test
-#   - one SDS program: the checksum field of px2.v2's version trailer
+#   - one SDS program: px2.v2 is the copy fixval stamped under A (a valid program that
+#     differs from A's)
+#   - one program file the user changes under A: msfilters/w4w611t gets a comment line
 #   - one newAppls application ($GVX_TEST_UPGRADE_APP): a new version of it (bytes added)
 # and re-indexed the way build.sh indexes a release (gvxidx attrs-of, build, manifest, sums).
 # Then, with files the user changed under A (a data file, a program file, a new file):
 #   1. B is added; with a session of A running, release use, backup create and restore are
 #      refused
-#   2. release use B, boot: B's script and program in effect (the stale-shadow rule hides
-#      the copies made under A), fixval ran again (fixval.stamp names B), the new version
-#      of the application was installed, the user's data file and new file are kept
+#   2. release use B, boot: B's script and programs in effect (the stale-shadow rule hides
+#      the copies made under A: fixval's px2.v2, the user's w4w611t), fixval ran again
+#      (fixval.stamp names B, its copy of px2.v2 was made from B's), the new version of the
+#      application was installed, the user's data file and new file are kept
 #   3. release use A, boot: A's files in effect again, the user's change of the program file
 #      is back (its copy was made under A), fixval ran again for A
 #   4. release remove B; the current release cannot be removed; doctor finds no problem
@@ -52,17 +55,19 @@ xws=$RB/port-root/opt/XSoft/GVX/system/bin/XWSScript
 grep -q '^#  Start GV$' "$xws" || fail "XWSScript has no '#  Start GV' line"
 awk '/^#  Start GV$/ { print "echo upgrade-test-B > $XWS_TOPDIR/misc/upgrade-test" } { print }' "$xws" >"$U/xws" &&
     cat "$U/xws" >"$xws" || fail "cannot change XWSScript"
-# the program: the trailer's checksum field, same length
+# the SDS program: fixval checks each program's version trailer, so B's px2.v2 is the copy
+# fixval stamped under A
+sha() { "$G" lookup "$1" "$2" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9a-f]+$/ && length($i) == 64) print $i }'; }
+pxa=$(sha "$RA/vfs-sds.idx" /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2)
 px=$RB/variants/sds/opt/XSoft/SDS/scsx/bs5800/bin/px2.v2
-# (the trailer: the printable text after the last "#VCS/" at the end of the file)
-trailer() { tail -c 256 "$1" | tr -c '[:print:]\n' '\n' | tail -n 1 | sed -n 's/.*\(#VCS\/.*\/\)$/\1/p'; }
-last=$(trailer "$px")
-case $last in "#VCS/"*/) ;; *) fail "px2.v2 has no version trailer" ;; esac
-new=$(printf '%s\n' "$last" | awk -F/ 'BEGIN { OFS = "/" } { d = substr($5, length($5)); $5 = substr($5, 1, length($5) - 1) ((d + 1) % 10); print }')
-[ "${#new}" -eq "${#last}" ] && [ "$new" != "$last" ] || fail "cannot change px2.v2's trailer"
-size=$(wc -c <"$px" | tr -d ' ')
-printf '%s' "$new" | dd of="$px" bs=1 seek=$((size - ${#last} - 1)) conv=notrunc 2>/dev/null
-[ "$(trailer "$px")" = "$new" ] || fail "px2.v2's trailer was not rewritten"
+pxd=$GVX_HOME/data/sds/scsx/bs5800/bin/px2.v2
+case $("$G" meta "$pxd") in *"origin=$pxa "*) ;; *) fail "no copy of px2.v2 that fixval made under $A in data/sds" ;; esac
+cmp -s "$pxd" "$px" && fail "fixval's copy of px2.v2 is the same as $A's"
+cp "$pxd" "$px" || fail "cannot change px2.v2"
+# the program file the user changes
+F=/opt/XSoft/GVX/msfilters/w4w611t
+[ -f "$RB/root$F" ] || fail "no $F in $A"
+echo '# release B' >>"$RB/root$F"
 # the application
 app=$RB/root/opt/XSoft/GVX/newAppls/$APP
 [ -f "$app" ] || fail "no application $APP in newAppls"
@@ -81,18 +86,14 @@ head=$(sed -n '2,/^  "schema"/p' "$RA/manifest.json" | sed '$d' |
 sed -e "s/^RELEASE_ID=.*/RELEASE_ID=$B/" -e "s/^RELEASE_VERSION=.*/RELEASE_VERSION=$BV/" "$RA/release.info" >"$RB/release.info"
 "$G" sums "$RB" "$RB/release.sha256" || fail "gvxidx sums"
 cp "$RB/release.info" "$D/release.info"
-sha() { "$G" lookup "$1" "$2" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9a-f]+$/ && length($i) == 64) print $i }'; }
-pxa=$(sha "$RA/vfs-sds.idx" /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2)
 pxb=$(sha "$RB/vfs-sds.idx" /opt/XSoft/SDS/scsx/bs5800/bin/px2.v2)
 [ -n "$pxa" ] && [ "$pxa" != "$pxb" ] || fail "px2.v2 has the same hash in both releases"
 pass "release $B made"
 
 # ------------------------------------------------------------------ the user's changes under A
-F=/opt/XSoft/GVX/msfilters/w4w611t
 for f in /etc/system $F /etc/upgrade-test.user; do
     [ ! -e "$GVX_HOME/data/root$f" ] || fail "$GVX_HOME/data/root$f exists (left by an earlier run?)"
 done
-before_f=$("$GVXCTL" sh -c "cat $F")
 "$GVXCTL" sh -c "echo '# changed by the user' >> /etc/system && echo '# changed by the user' >> $F && echo mine > /etc/upgrade-test.user" ||
     fail "cannot change files under release $A"
 "$GVXCTL" sh -c "tail -n 1 $F" | grep -qx '# changed by the user' || fail "the change of $F is not seen under $A"
@@ -131,7 +132,7 @@ o=$("$G" meta "$GVX_HOME/data/sds/scsx/bs5800/bin/px2.v2")
 case $o in *"origin=$pxb "*) ;; *) fail "px2.v2's copy was not made from B's program (meta: $o)" ;; esac
 [ "${napp:-0}" -ge 1 ] || fail "the new version of $APP was not installed (install.log)"
 "$GVXCTL" sh -c "ls /opt/XSoft/GVX/newAppls" | grep -qx "$APP" && fail "$APP is still in newAppls"
-[ "$("$GVXCTL" sh -c "cat $F")" = "$before_f" ] || fail "B's $F is hidden by the copy made under $A"
+[ "$("$GVXCTL" sh -c "cat $F")" = "$(cat "$GVX_HOME/releases/$B/root$F")" ] || fail "B's $F is hidden by the copy made under $A"
 "$GVXCTL" sh -c 'tail -n 1 /etc/system' | grep -qx '# changed by the user' || fail "the user's /etc/system was not kept"
 [ "$("$GVXCTL" sh -c 'cat /etc/upgrade-test.user')" = mine ] || fail "the user's file was not kept"
 pass "release $B: its script and program in effect, fixval ran, $APP installed again, user data kept"

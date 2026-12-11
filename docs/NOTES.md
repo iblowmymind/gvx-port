@@ -431,11 +431,13 @@ gvxctl and its watchdog, of GVXPackage: nothing of the session is left within 15
 shell script of the port in the release, none run in a traced boot) and `data-root.sh`
 (what the session wrote into data/root; nothing written into the release).
 `upgrade.sh` is the upgrade flip on an install with `sds = true` that booted: it makes a
-release B from the current release A (XWSScript, px2.v2's version trailer and one newAppls
-application, `GVX_TEST_UPGRADE_APP`, changed; indexed again with `gvxidx attrs-of`, `build`,
-`manifest` and `sums`), checks that a running session refuses `release use`, `backup create`
-and `backup restore`, boots B (B's script and program in effect, fixval ran again, the
-application installed again, the user's files kept), boots A again, and removes B.
+release B from the current release A (XWSScript, msfilters/w4w611t and one newAppls
+application, `GVX_TEST_UPGRADE_APP`, changed, and px2.v2 replaced by the copy fixval stamped
+under A, since fixval refuses a program whose version trailer it cannot verify; indexed again
+with `gvxidx attrs-of`, `build`, `manifest` and `sums`), checks that a running session refuses
+`release use`, `backup create` and `backup restore`, boots B (B's script and programs in
+effect over the copies made under A, fixval ran again, the application installed again, the
+user's files kept), boots A again, and removes B.
 
 ## Session supervision
 

@@ -448,6 +448,13 @@ TEST(stale_shadow)
     CHECK_STREQ(fx_cat(V, "/usr/bin/tool"), "tool v2\n");
     CHECK_STREQ(fx_ls(V, "/usr/bin"), "tool");
     CHECK_STREQ(fx_cat(V, "/opt/app/data/a"), "mine\n");
+    /* a write under the new release copies its version up, in place of the stale copy */
+    CHECK_EQ(fx_put(V, "/opt/app/bin/prog", "+\n", O_APPEND), 0);
+    CHECK_STREQ(fx_cat(V, "/opt/app/bin/prog"), "native program v2\n+\n");
+    vfs_free(V);
+    V = fx_open(&F, cf);
+    REQUIRE(V);
+    CHECK_STREQ(fx_cat(V, "/opt/app/bin/prog"), "native program v2\n+\n");
     /* an unchanged release keeps the user's copy */
     teardown();
     setup();
