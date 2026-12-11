@@ -97,15 +97,14 @@ Log on with a local workstation account, open the Network Initialization Utility
 
 ### Networking
 
-`xnskernel` connects GlobalView's XNS stack to one of three networks, chosen in `config/gvx-port.toml` under your GlobalView installation directory (`~/GlobalView` by default). The installer writes this file with the defaults and comments and an upgrade keeps yours; `gvxctl config check` tests a change and `gvxctl config show` prints every setting in effect:
+`xnskernel` connects GlobalView's XNS stack to one of two networks, chosen in `config/gvx-port.toml` under your GlobalView installation directory (`~/GlobalView` by default). The installer writes this file with the defaults and comments and an upgrade keeps yours; `gvxctl config check` tests a change and `gvxctl config show` prints every setting in effect:
 
-- `pcap` (the default): raw Ethernet on a host interface through libpcap (Npcap is the same interface). XNS frames (Ethernet type 0x0600) are captured from and sent on the interface, so GlobalView talks to real XNS machines and to other GVX instances on the same Ethernet.
-- `nethub`: a [NetHub](https://github.com/devhawala/dodo) virtual Ethernet over TCP.
-- `local`: a directory-backed network between GVX instances on the same machine.
+- `nethub` (the default): a virtual Ethernet over TCP with the protocol of the [Dodo](https://github.com/devhawala/dodo) project's NetHub (each frame is a 2-byte big-endian length and the frame; the hub sends it to every other client).  The port bundles a hub: `startgvx` starts it on `127.0.0.1:3333`, or joins as a client when another install's hub already has the port, so the installs on one computer share a network.  `server = "off"` makes an install a client only, for example of a hub on another computer.
+- `pcap`: raw Ethernet on a host interface through libpcap (Npcap is the same interface). XNS frames (Ethernet type 0x0600) are captured from and sent on the interface, so GlobalView talks to real XNS machines and to other GVX instances on the same Ethernet.
 
 ```toml
 [network]
-backend = "pcap"            # or "nethub", or "local"
+backend = "nethub"          # or "pcap"
 
 [xns]
 domain = "Home"             # the default Clearinghouse domain
@@ -117,6 +116,9 @@ interface = "en0"           # default: the first interface that is up and not lo
 [nethub]
 host = "localhost"
 port = 3333
+server = "on"               # start the bundled hub when the port is free; "off": client only
+listen = "127.0.0.1"        # the address the bundled hub listens on
+max_frame = 1024            # longer frames are not sent; 1514 for hubs that forward full frames
 ```
 
 The `pcap` backend needs read/write access to `/dev/bpf*` on macOS (for example Wireshark's ChmodBPF) or `CAP_NET_RAW` or root and libpcap installed on Linux. The interface is opened promiscuous so pcap might not work on Wi-Fi. If the backend cannot start, `startgvx` stops with the error. `standalone = true` under `[session]` runs without XNS networking.

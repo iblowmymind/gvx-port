@@ -37,6 +37,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -820,8 +821,41 @@ static void on_signal(int s) { stop_requested = s; }
 
 static char *sv(const char *s) { return (char *)s; }
 
+/* the NetHub of this computer ([nethub] server = "on"): started for the session unless
+   another install's (or anyone's) hub has the port, which this session then joins as a
+   client only; it ends with the session */
+static void start_hub(void)
+{
+    if (strcmp(C.backend, "nethub") || strcmp(C.nethub_server, "on")) return;
+    char hub[VFS_PATH_MAX], port[16], rfd[16];
+    snprintf(hub, sizeof hub, "%s/bin/nethub", services);
+    snprintf(port, sizeof port, "%d", C.nethub_port);
+    int p[2];
+    if (pipe(p) < 0) { lg("nethub: pipe: %s", strerror(errno)); return; }
+    fcntl(p[0], F_SETFD, FD_CLOEXEC);
+    snprintf(rfd, sizeof rfd, "%d", p[1]);
+    char *av[] = {sv("nethub"), sv("-l"), C.nethub_listen, sv("-p"), port, sv("-r"), rfd, NULL};
+    pid_t pid = host("nethub.log", hub, av);
+    close(p[1]);
+    char line[32] = "";
+    struct pollfd pf = {p[0], POLLIN, 0};
+    ssize_t r = poll(&pf, 1, 5000) == 1 ? read(p[0], line, sizeof line - 1) : -1;
+    close(p[0]);
+    if (r > 0) {
+        svc_add("nethub", pid, 1);
+        say("XNS: NetHub on %s port %d", C.nethub_listen, C.nethub_port);
+        return;
+    }
+    int rc = wait_child(pid, 3);
+    if (rc == -1) { kill(pid, SIGTERM); wait_child(pid, 3); }
+    if (rc == 3) say("XNS: the NetHub port %d is taken (another install's hub): joining it as a client", C.nethub_port);
+    else say("XNS: the NetHub did not start (status %d, see logs/nethub.log); joining %s:%d as a client",
+             rc, C.nethub_host, C.nethub_port);
+}
+
 static void start_xns(struct vfs *v)
 {
+    start_hub();
     char sock[VFS_PATH_MAX], xk[VFS_PATH_MAX], lg2[VFS_PATH_MAX];
     P(sock, sizeof sock, L.run, "xnskernel.sock");
     snprintf(xk, sizeof xk, "%s/bin/xnskernel", services);
@@ -848,9 +882,28 @@ static void start_xns(struct vfs *v)
     say("XNS: xnskernel ready");
     /* the XNS userland as xnsup starts it on Solaris */
     setenv("GVX_LOG", P(lg2, sizeof lg2, L.logs, "xnsup.log"), 1);
-    char *xs[] = {sv("xnsstart"), sv("-r"), sv("0"), sv("-d"), sv("/dev/le"), NULL};
-    char *xs_norouter[] = {sv("xnsstart"), sv("0"), sv("-d"), sv("/dev/le"), NULL};
-    pid_t p = guest("xnsup.log", "/", "/opt/XSoft/Comm/bin/xnsstart", C.router ? xs : xs_norouter, NULL);
+    /* the network number: the one the Clearinghouse's Initialize Network gave the network
+       (the Genesis file's NetworkNumber), so that le's address has it from the start */
+    static char g[8192], netnum[16];
+    netnum[0] = 0;
+    if (read_guest(v, "/opt/XSoft/SDS/system/Genesis", g, sizeof g) >= 0) {
+        const char *n = strstr(g, "NetworkNumber:");
+        if (n) {
+            n += 14;
+            size_t l = strspn(n, "0123456789abcdefABCDEF");
+            if (l > 0 && l <= 8 && (n[l] == 'H' || n[l] == 'h') && strtoul(n, NULL, 16) != 0)
+                snprintf(netnum, sizeof netnum, "%.*s", (int)l, n);
+        }
+    }
+    char *xs[12];
+    int xa = 0;
+    xs[xa++] = sv("xnsstart");
+    if (C.router) xs[xa++] = sv("-r");
+    xs[xa++] = sv("0"); xs[xa++] = sv("-d"); xs[xa++] = sv("/dev/le");
+    if (*netnum) xs[xa++] = sv("-n"), xs[xa++] = netnum;
+    xs[xa] = NULL;
+    if (*netnum) say("XNS: network number %s (the Genesis file's)", netnum);
+    pid_t p = guest("xnsup.log", "/", "/opt/XSoft/Comm/bin/xnsstart", xs, NULL);
     int rc = wait_child(p, 30);
     if (rc != 0) lg("xnsstart: status %d", rc);
     /* (xnsup gives xnsstart ten seconds before tihelper) */
