@@ -970,6 +970,104 @@ static int locked(const char *home, int *fd)
     return -1;
 }
 
+/* files and directories in a tree whose owner cannot read (or enter) them: the
+   VFS keeps a guest file's mode bits on the host file, so data/ can hold such
+   files.  tar runs as the owner, so they are opened up for it and put back. */
+struct opened { char *path; mode_t mode; };
+static void open_up(const char *p, struct opened **v, int *n, int *cap)
+{
+    struct stat st;
+    if (lstat(p, &st) < 0 || S_ISLNK(st.st_mode)) return;
+    mode_t m = st.st_mode & 07777, need = S_ISDIR(st.st_mode) ? 0500 : S_ISREG(st.st_mode) ? 0400 : 0;
+    if ((m & need) != need) {
+        if (*n == *cap) {
+            *cap = *cap ? *cap * 2 : 16;
+            *v = realloc(*v, *cap * sizeof **v);
+            if (!*v) { perror("gvxctl"); exit(1); }
+        }
+        (*v)[*n].path = strdup(p);
+        (*v)[*n].mode = m;
+        (*n)++;
+        chmod(p, m | need);
+    }
+    if (!S_ISDIR(st.st_mode)) return;
+    DIR *d = opendir(p);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char c[PMAX];
+        snprintf(c, sizeof c, "%s/%s", p, e->d_name);
+        open_up(c, v, n, cap);
+    }
+    if (d) closedir(d);
+}
+
+/* the modes put back on restore: a member of its own beside config/ and data/,
+   "MODE\0PATH\0" per entry, PATH relative to the install */
+#define BACKUP_MODES ".gvx-backup-modes"
+static int write_modes(const char *file, const char *home, const struct opened *v, int n)
+{
+    FILE *f = fopen(file, "w");
+    if (!f) return -1;
+    size_t hl = strlen(home);
+    for (int i = 0; i < n; i++) fprintf(f, "%04o%c%s%c", (unsigned)v[i].mode, 0, v[i].path + hl + 1, 0);
+    return fclose(f);
+}
+
+/* put the modes back on an unpacked backup (in DIR), children before their directories */
+static int apply_modes(const char *dir)
+{
+    char file[PMAX];
+    snprintf(file, sizeof file, "%s/%s", dir, BACKUP_MODES);
+    FILE *f = fopen(file, "r");
+    if (!f) return 0;
+    char *buf = NULL;
+    size_t cap = 0, len = 0;
+    int ch;
+    while ((ch = getc(f)) != EOF) {
+        if (len + 1 >= cap) {
+            cap = cap ? cap * 2 : 4096;
+            buf = realloc(buf, cap);
+            if (!buf) { perror("gvxctl"); exit(1); }
+        }
+        buf[len++] = (char)ch;
+    }
+    fclose(f);
+    int bad = 0, nf = 0;
+    char **ent = NULL;
+    for (size_t i = 0; i < len;) {
+        size_t a = strnlen(buf + i, len - i);
+        if (i + a >= len) { bad = 1; break; }
+        ent = realloc(ent, (nf + 1) * sizeof *ent);
+        if (!ent) { perror("gvxctl"); exit(1); }
+        ent[nf++] = buf + i;
+        i += a + 1;
+    }
+    if (nf % 2) bad = 1;
+    for (int i = nf - 2; !bad && i >= 0; i -= 2) {
+        char *end, p[PMAX];
+        unsigned long m = strtoul(ent[i], &end, 8);
+        if (*end || m > 07777 || strstr(ent[i + 1], "..") ||
+            (strncmp(ent[i + 1], "config", 6) && strncmp(ent[i + 1], "data", 4))) { bad = 1; break; }
+        snprintf(p, sizeof p, "%s/%s", dir, ent[i + 1]);
+        struct stat st;
+        if (lstat(p, &st) == 0 && !S_ISLNK(st.st_mode)) chmod(p, (mode_t)m);
+    }
+    free(ent);
+    free(buf);
+    unlink(file);
+    return bad ? -1 : 0;
+}
+
+static void close_up(struct opened *v, int n)
+{
+    while (n-- > 0) {
+        chmod(v[n].path, v[n].mode);
+        free(v[n].path);
+    }
+    free(v);
+}
+
 static int backup_create(const char *home, const char *name, const char *release_id)
 {
     if (name && (!*name || strchr(name, '/') || name[0] == '.' || name[0] == '-')) return err("%s: not a backup name", name);
@@ -982,15 +1080,30 @@ static int backup_create(const char *home, const char *name, const char *release
     snprintf(file, sizeof file, "%s/%s-%s%s%s.tar.gz", b, t, release_id, name ? "-" : "", name ? name : "");
     snprintf(part, sizeof part, "%s.partial", file);
     int gnu = tar_is_gnu();
-    char *av[16];
+    msg("writing %s", file);
+    struct opened *ov = NULL;
+    int on = 0, ocap = 0;
+    char sub[PMAX], mdir[PMAX], mfile[PMAX];
+    snprintf(sub, sizeof sub, "%s/config", home);
+    open_up(sub, &ov, &on, &ocap);
+    snprintf(sub, sizeof sub, "%s/data", home);
+    open_up(sub, &ov, &on, &ocap);
+    snprintf(mdir, sizeof mdir, "%s/.modes.%d", b, (int)getpid());
+    snprintf(mfile, sizeof mfile, "%s/%s", mdir, BACKUP_MODES);
+    rm_tree(mdir);
+    mkdirs(mdir, 0700);
+    char *av[20];
     int k = 0;
     av[k++] = "tar";
     if (gnu) { av[k++] = "--xattrs"; av[k++] = "--xattrs-include=user.*"; }
     else av[k++] = "--xattrs";
     av[k++] = "-czf"; av[k++] = part; av[k++] = "-C"; av[k++] = (char *)home; av[k++] = "config"; av[k++] = "data";
+    if (on) { av[k++] = "-C"; av[k++] = mdir; av[k++] = BACKUP_MODES; }
     av[k] = NULL;
-    msg("writing %s", file);
-    if (run(av, 0) != 0) { unlink(part); close(fd); return err("tar failed: no backup"); }
+    int trc = on && write_modes(mfile, home, ov, on) != 0 ? -1 : run(av, 0);
+    close_up(ov, on);
+    rm_tree(mdir);
+    if (trc != 0) { unlink(part); close(fd); return err("tar failed: no backup"); }
     /* did tar keep the extended attributes: one file that has them, read back */
     char rel[PMAX], data[PMAX];
     snprintf(data, sizeof data, "%s/data", home);
@@ -1080,7 +1193,7 @@ static int backup_restore(const char *home, const char *name)
     char c[PMAX], d[PMAX];
     snprintf(c, sizeof c, "%s/config", tmp);
     snprintf(d, sizeof d, "%s/data", tmp);
-    if (run(av, 0) != 0 || !is_dir(c) || !is_dir(d)) {
+    if (run(av, 0) != 0 || !is_dir(c) || !is_dir(d) || apply_modes(tmp) != 0) {
         rm_tree(tmp);
         close(fd);
         return err("%s is not a backup of config/ and data/: nothing changed", file);

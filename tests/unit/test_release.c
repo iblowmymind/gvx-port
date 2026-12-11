@@ -313,8 +313,20 @@ TEST(backup_round_trip)
     memset(m.origin_sha, 0xab, 32);
     snprintf(m.origin_path, sizeof m.origin_path, "/opt/XSoft/f");
     REQUIRE(vfs_meta_set(p, &m) == 0);
+    /* files and directories whose owner may not read them (guest modes on host files) */
+    char lk[2048], ld[2048], lf[2048];
+    snprintf(lk, sizeof lk, "%s/data/sds/.lockfile", home);
+    put(lk, "lock\n", 0644);
+    REQUIRE(chmod(lk, 0054) == 0);
+    snprintf(ld, sizeof ld, "%s/data/closed", home);
+    snprintf(lf, sizeof lf, "%s/inside", ld);
+    put(lf, "inside\n", 0644);
+    REQUIRE(chmod(ld, 0311) == 0);
     char *av[] = {"create", "first", NULL};
     REQUIRE(gvx_cmd_backup(2, av, home, "1.0-test") == 0);
+    struct stat ls;
+    CHECK(lstat(lk, &ls) == 0 && (ls.st_mode & 07777) == 0054);
+    CHECK(lstat(ld, &ls) == 0 && (ls.st_mode & 07777) == 0311);
     snprintf(b, sizeof b, "%s/backups", home);
     DIR *d = opendir(b);
     struct dirent *e;
@@ -351,6 +363,11 @@ TEST(backup_round_trip)
     CHECK_STREQ(g.origin_path, "/opt/XSoft/f");
     snprintf(b, sizeof b, "%s/data/new", home);
     CHECK(!exists(b));
+    CHECK(lstat(lk, &ls) == 0 && (ls.st_mode & 07777) == 0054);
+    CHECK(lstat(ld, &ls) == 0 && (ls.st_mode & 07777) == 0311);
+    REQUIRE(chmod(lk, 0644) == 0 && chmod(ld, 0755) == 0);
+    CHECK_STREQ(get(lk), "lock\n");
+    CHECK_STREQ(get(lf), "inside\n");
     snprintf(b, sizeof b, "%s/config/gvx-port.toml", home);
     CHECK_STREQ(get(b), "[session]\nsds = true\n");
     /* what the restore replaced is kept */
@@ -381,7 +398,7 @@ int main(void)
     RUN(add_use_remove);
     RUN(backup_round_trip);
     char c[1200];
-    snprintf(c, sizeof c, "chmod -R u+w '%s' && rm -rf '%s'", base, base);
+    snprintf(c, sizeof c, "chmod -R u+rwx '%s' && rm -rf '%s'", base, base);
     if (!harness_failed_tests && system(c) != 0) fprintf(stderr, "cannot remove %s\n", base);
     return harness_done();
 }
