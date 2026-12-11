@@ -7,11 +7,13 @@
  *   gvxidx manifest IDX OUT.json [HEAD-JSON]          the manifest of an index
  *   gvxidx attrs-of IDX OUT                           the attributes file an index was built with
  *   gvxidx sums DIR OUT                               "sha256  path" of every file of a tree
+ *   gvxidx meta FILE                                  the VFS metadata of an upper file
  *   gvxidx dump IDX                                   one line per entry
  *   gvxidx lookup IDX PATH                            one entry
  *   gvxidx escape DIR                                 the on-disk name rule on a tree
  */
 #include "vfs.h"
+#include "vfs_internal.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -26,6 +28,7 @@ static int usage(void)
                     "       gvxidx manifest IDX OUT.json [HEAD-JSON]\n"
                     "       gvxidx attrs-of IDX OUT\n"
                     "       gvxidx sums DIR OUT\n"
+                    "       gvxidx meta FILE\n"
                     "       gvxidx dump IDX\n"
                     "       gvxidx lookup IDX PATH\n"
                     "       gvxidx escape DIR\n");
@@ -146,6 +149,19 @@ int main(int argc, char **argv)
         int r = sums(o, argv[2], "", skip);
         if (fclose(o) != 0) r = -1;
         return r < 0;
+    }
+    if (!strcmp(cmd, "meta") && argc == 3) {
+        struct vfs_meta m;
+        if (!vfs_meta_get(argv[2], &m) || !m.have) { fprintf(stderr, "gvxidx: %s: no VFS metadata\n", argv[2]); return 1; }
+        printf("uid=%u gid=%u mode=%04o", m.uid, m.gid, m.mode);
+        if (m.have_origin) {
+            char hx[65];
+            vfs_sha256_hex(m.origin_sha, hx);
+            printf(" origin=%s", hx);
+        }
+        if (m.origin_path[0]) printf(" path=%s", m.origin_path);
+        putchar('\n');
+        return 0;
     }
     if (!strcmp(cmd, "escape")) {
         int r = vfs_disk_escape_tree(argv[2]);
