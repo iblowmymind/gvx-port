@@ -1,0 +1,11 @@
+[Header]
+LayoutID: 0
+[SoftKeys]
+NumberOfKeys: 1
+[Mouse Buttons]
+MOUSELEFT: 1
+
+[Keyboard Mapping]
+TF1: 120
+ONE: 10
+BADVALUE: 1AH

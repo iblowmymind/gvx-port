@@ -23,13 +23,13 @@ LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
          $(OUT)/tests/test_pidreg $(OUT)/tests/test_rtfs \
          $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh $(OUT)/tests/test_nethub \
-         $(OUT)/tests/test_gvxtranslate $(OUT)/tests/test_printd
+         $(OUT)/tests/test_gvxtranslate $(OUT)/tests/test_printd $(OUT)/tests/test_keyboard
 PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh $(OUT)/bin/nethub $(OUT)/bin/gvxtranslate \
          $(OUT)/bin/gvxprintd
 
 # gvxctl: the session supervisor
-GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
-GVXCTL_HDR := gvxctl/gvxctl.h nethub/probe.h
+GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c gvxctl/keyboard.c
+GVXCTL_HDR := gvxctl/gvxctl.h gvxctl/xkbtables.h nethub/probe.h
 
 all: $(LIBVFS) $(PROGS)
 
@@ -66,6 +66,10 @@ $(OUT)/tests/test_applets: tests/unit/test_applets.c gvsh/applets.c gvsh/applets
 $(OUT)/tests/test_config: tests/unit/test_config.c gvxctl/config.c $(GVXCTL_HDR) tests/unit/harness.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -Igvxctl $(CFLAGS) $(WFLAGS) -o $@ $< gvxctl/config.c
+
+$(OUT)/tests/test_keyboard: tests/unit/test_keyboard.c gvxctl/keyboard.c $(GVXCTL_HDR) tests/unit/harness.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Igvxctl $(CFLAGS) $(WFLAGS) -o $@ $< gvxctl/keyboard.c
 
 $(OUT)/tests/test_attrs: tests/unit/test_attrs.c tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS)
 	@mkdir -p $(dir $@)

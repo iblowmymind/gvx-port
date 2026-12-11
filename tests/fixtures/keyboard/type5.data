@@ -1,0 +1,25 @@
+-- A made-up Sun Type 5 style description (hex keycodes, CR LF line ends).
+
+[Header]
+Version: 1
+LayoutID: 33
+KeyboardType: 4
+
+[SoftKeys]
+NumberOfKeys: 1
+NumberOfUnused: 0
+GapWidth: 9
+KeyWidth: 59
+Trigger: TF1
+
+[Mouse Buttons]
+MOUSELEFT: 1
+
+[Keyboard Mapping]
+ONE: 25H
+Q: 3DH           -- comment
+A: 54H
+SEMICOLON: 5CH
+BACKSLASH: 31H
+TF1: 0CH
+SPACE: 85H

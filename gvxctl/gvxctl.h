@@ -1,4 +1,5 @@
-/* gvxctl.h - the install's configuration (config/gvx-port.toml) as gvxctl reads it. */
+/* gvxctl.h - the install's configuration (config/gvx-port.toml) as gvxctl reads it, and the
+   generators and commands of gvxctl that have unit tests of their own. */
 #ifndef GVX_GVXCTL_H
 #define GVX_GVXCTL_H
 #include <stddef.h>
@@ -37,4 +38,17 @@ int gvx_cfg_load(struct gvx_cfg *c, const char *path, char *err, size_t errlen);
 void gvx_cfg_print(const struct gvx_cfg *c, FILE *f);
 /* the text of a configuration file with the defaults and comments */
 extern const char gvx_cfg_default_text[];
+
+/* keyboard.c: a keyboard description for X.Org (evdev) or XQuartz from GlobalView's IBM
+   PC-101 description (src) with the typing block and layout of the Sun Type 5 one
+   (typing, may be NULL).  *out is malloc'ed (*outlen bytes, NUL-terminated); msg gets a
+   summary, or the error.  Returns 0 or -1. */
+struct gvx_kbd_in {
+    const char *src, *src_name;
+    size_t src_len;
+    const char *typing, *typing_name;
+    size_t typing_len;
+    int xquartz;
+};
+int gvx_keyboard(const struct gvx_kbd_in *in, char **out, size_t *outlen, char *msg, size_t msglen);
 #endif

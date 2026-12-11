@@ -578,6 +578,28 @@ static void gen_printers(void)
     write_host(P(path, sizeof path, L.gen, "var/spool/lp/system/pstatus"), pst, 0644);
 }
 
+/* the keyboard descriptions for X.Org (evdev) and XQuartz servers (keyboard.c), from the
+   IBM PC-101 and Sun Type 5 descriptions of the release */
+static void gen_keyboards(struct vfs *v)
+{
+    static char ibm[65536], sun[65536];
+    long ni = read_guest(v, "/opt/XSoft/GVX/system/bwsdata/IBMUS101Keyboard.data", ibm, sizeof ibm);
+    long ns = read_guest(v, "/opt/XSoft/GVX/system/bwsdata/SunType5Keyboard.data", sun, sizeof sun);
+    if (ni < 0 || ns < 0) { lg("keyboard: no IBMUS101/SunType5 description in the release"); return; }
+    static const struct { const char *file; int xquartz; } kb[] = {
+        {"LinuxPC101Keyboard.data", 0}, {"XQuartzMacKeyboard.data", 1}};
+    for (unsigned i = 0; i < sizeof kb / sizeof *kb; i++) {
+        struct gvx_kbd_in in = {ibm, "IBMUS101Keyboard.data", (size_t)ni, sun, "SunType5Keyboard.data", (size_t)ns,
+                                kb[i].xquartz};
+        char *out, msg[512], rel[128], p[VFS_PATH_MAX];
+        size_t n;
+        if (gvx_keyboard(&in, &out, &n, msg, sizeof msg) < 0) { lg("keyboard %s: %s", kb[i].file, msg); continue; }
+        snprintf(rel, sizeof rel, "opt/XSoft/GVX/system/bwsdata/%s", kb[i].file);
+        if (write_host(P(p, sizeof p, L.gen, rel), out, 0644) < 0) lg("%s: %s", p, strerror(errno));
+        free(out);
+    }
+}
+
 static void gen_files(struct vfs *v)
 {
     static char b[65536];
@@ -599,6 +621,7 @@ static void gen_files(struct vfs *v)
     }
     gen_timezone(v);
     gen_printers();
+    gen_keyboards(v);
     /* xnsup: gvxctl starts xnsstart and tihelper itself; for Xerox's scripts that look at
        it, an sh script that states the settings in effect */
     snprintf(b, sizeof b,

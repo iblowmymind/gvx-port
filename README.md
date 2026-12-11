@@ -190,4 +190,4 @@ The port itself and the custom code in this repository is licensed under the MIT
 
 Xerox GlobalView for X Windows is proprietary software, © Xerox Corporation and XSoft. "Xerox", "XSoft" and "GlobalView" are trademarks of Xerox Corporation. This project is not affiliated with or endorsed by Xerox.
 
-`tools/xkb` is keyboard description data from the X.Org xkeyboard-config project, distributed under its own permissive license; see [tools/xkb/COPYING](/tools/xkb/COPYING).
+`gvxctl/xkbtables.h` holds keycode tables taken from the X.Org xkeyboard-config project, distributed under its own permissive license; see [gvxctl/xkb.COPYING](/gvxctl/xkb.COPYING).

@@ -310,14 +310,6 @@ else
         done
         [ $n -gt 0 ] || die "overlay $g: no such pristine file"
     done
-    # keyboard descriptions for X.Org (evdev) and XQuartz servers (tools/mkkeyboard.py)
-    BWS=$PRISTINE/sds/opt/XSoft/GVX/system/bwsdata; KB=$REL/port-root/opt/XSoft/GVX/system/bwsdata
-    mkdir -p "$KB"
-    for kb in LinuxPC101:evdev XQuartzMac:xquartz; do
-        python3 "$REPO/tools/mkkeyboard.py" "$BWS/IBMUS101Keyboard.data" 'ibm(rs6k-101)' "$KB/${kb%%:*}Keyboard.data" \
-            "$BWS/SunType5Keyboard.data" 'sun(type6)' --target ${kb#*:} >/dev/null
-        chmod 644 "$KB/${kb%%:*}Keyboard.data"
-    done
     # the Solaris archives PCR searches (/lib/libc.a, /usr/lib/libm.a ...)
     mkdir -p "$REL/port-root/lib" "$REL/port-root/usr/lib" "$REL/port-root/usr/ccs/lib"
     cp "$STAGE/sunlib/libc.a" "$REL/port-root/lib/libc.a"; cp "$STAGE/sunlib/libc.a" "$REL/port-root/usr/lib/libc.a"

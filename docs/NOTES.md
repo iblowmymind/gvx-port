@@ -114,9 +114,9 @@ GVX picks a `bwsdata/*Keyboard.data` file (Star key -> raw X keycode) from, in o
 On X.Org (evdev keycodes, Return = 36) nothing matches, no key mappings are loaded, the soft-key
 count stays 0 and `KeyboardKeyImpl.InitLabelArray` writes before a zero-sized allocation,
 destroying the neighbouring heap zone header (later `VM.WriteProtectFault` at address 4 in
-`XR_MonitorEntry` from `FreeNormalNode`).  Fix: `tools/mkkeyboard.py` derives
+`XR_MonitorEntry` from `FreeNormalNode`).  Fix: gvxctl (`gvxctl/keyboard.c`) derives
 `LinuxPC101Keyboard.data` from `IBMUS101Keyboard.data` via XKB key names
-(`ibm(rs6k-101)` -> `evdev`), and gvxctl sets
+(`ibm(rs6k-101)` -> `evdev`) into run/gen at every start, and sets
 `XR_KEYBOARD` when the X server reports Return at keycode 36.
 
 ## Milestone: logon screen
@@ -140,7 +140,7 @@ cache must be (re)filled after newAppls install (now `gvxtranslate modules`).
   black = 1) and cannot initialise 24-bit screens; x8proxy presents an 8-bit
   screen when the display does not match (see below).  Test display: Xvfb -blackpixel 1 -whitepixel 0.
 - Keyboard: Star key names are layout positions; the PC file takes its typing block and
-  LayoutID 33 from SunType5Keyboard.data (tools/mkkeyboard.py).  Non-typing keys use
+  LayoutID 33 from SunType5Keyboard.data (gvxctl/keyboard.c).  Non-typing keys use
   gvx-port's modern layout: F1-F10 are the Type 5 soft keys, F11/F12 OPEN/PROPS,
   Escape STOP, and the editing cluster is AGAIN/SAME/COPY over DELETE/FIND/MOVE.
 - Desktop reached: log on (Admin), Workspace created, Directory/Loader open; ~160 modules
@@ -341,7 +341,7 @@ An install is owned by an ordinary user, in any directory, with nothing created 
   definitions for the native-program hook, SysV shared memory as mapped files
   (macOS's SysV limits are a few MB, PCR uses 32 MB segments), SIGBUS ->
   SIGSEGV for protection faults, x18 left alone on arm64, getpeereid for xnskernel, an
-  XQuartz keyboard file (macOS virtual keycodes + 8; tools/xkb has the xkb keycode tables
+  XQuartz keyboard file (macOS virtual keycodes + 8; gvxctl/xkbtables.h has the xkb keycode tables
   macOS lacks).  `.github/workflows/macos-port.yml` builds on macos-15 (arm64) and
   macos-15-intel and runs translated CD programs.
 
