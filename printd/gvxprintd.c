@@ -326,6 +326,7 @@ static void present(const char *file)
         if (printer && *printer) { av[k++] = "-d"; av[k++] = (char *)printer; }
         av[k++] = (char *)file;
         av[k] = NULL;
+        if (!on_path("lp")) { say("%s: lp is not installed; the file stays there", file); return; }
         int r = run(av, -1, err, sizeof err);
         say("lp %s: %s", file, r == 0 ? "done" : *err ? err : "failed");
         return;
@@ -350,6 +351,7 @@ static void present(const char *file)
     (void)MAC_DIALOG;
     char *av[] = {"xdg-open", (char *)file, NULL};
 #endif
+    if (!on_path(av[0])) { say("%s: %s is not installed; the file stays there", file, av[0]); return; }
     int r = run(av, -1, err, sizeof err);
     say("%s %s: %s", av[0], file, r == 0 ? "done" : *err ? err : "failed");
 }
