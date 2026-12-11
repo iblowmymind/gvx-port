@@ -198,3 +198,45 @@ int applet_ifconfig(const char *iface, char *out, size_t n)
     return snprintf(out, n, "le0: flags=863<UP,BROADCAST,NOTRAILERS,RUNNING,MULTICAST> mtu 1500\n"
                             "\tinet 127.0.0.1 netmask ff000000 broadcast 127.255.255.255\n");
 }
+
+/* ------------------------------------------------------------------ sort's obsolete keys */
+/* "+m.n" or "-p.q" with flags after: the numbers (n, q 0 when missing) and the flags */
+static int obs_pos(const char *a, long *f, long *c, const char **flags)
+{
+    char *e;
+    if (a[1] < '0' || a[1] > '9') return 0;
+    *f = strtol(a + 1, &e, 10);
+    *c = 0;
+    if (*e == '.') {
+        if (e[1] < '0' || e[1] > '9') return -1;
+        *c = strtol(e + 1, &e, 10);
+    }
+    for (const char *t = e; *t; t++) if (!strchr("bdfiMnr", *t)) return -1;
+    *flags = e;
+    return 1;
+}
+
+int applet_sort_args(int argc, char **argv, char **out, char (*bufs)[32], int max)
+{
+    int n = 0, nb = 0;
+    for (int i = 0; i < argc; i++) {
+        long f, c, f2, c2;
+        const char *fl, *fl2;
+        int r = argv[i][0] == '+' && i > 0 ? obs_pos(argv[i], &f, &c, &fl) : 0;
+        if (r < 0) return -1;
+        if (!r || nb + 2 > max) { out[n++] = argv[i]; continue; }
+        /* the start: field f+1, character c+1 */
+        int l = snprintf(bufs[nb], 32, "%ld.%ld%s", f + 1, c + 1, fl);
+        /* the end, if the next argument is one: "-p.q" ends after character q of field p+1
+           (q 0: at the end of field p) */
+        if (i + 1 < argc && argv[i + 1][0] == '-' && obs_pos(argv[i + 1], &f2, &c2, &fl2) == 1) {
+            if (c2 > 0) snprintf(bufs[nb] + l, (size_t)(32 - l), ",%ld.%ld%s", f2 + 1, c2, fl2);
+            else snprintf(bufs[nb] + l, (size_t)(32 - l), ",%ld%s", f2, fl2);
+            i++;
+        }
+        out[n++] = "-k";
+        out[n++] = bufs[nb++];
+    }
+    out[n] = NULL;
+    return n;
+}

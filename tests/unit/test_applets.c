@@ -99,8 +99,28 @@ TEST(ifconfig)
     CHECK_EQ(applet_ifconfig("hme0", out, sizeof out), -1);
 }
 
+TEST(sort_keys)
+{
+    char *o[16], b[8][32];
+    char *a1[] = {"sort", "+1.0", NULL};
+    CHECK_EQ(applet_sort_args(2, a1, o, b, 8), 3);
+    CHECK_STREQ(o[1], "-k"); CHECK_STREQ(o[2], "2.1");
+    char *a2[] = {"sort", "-t:", "+2n", "-3", "file", NULL};
+    CHECK_EQ(applet_sort_args(5, a2, o, b, 8), 5);
+    CHECK_STREQ(o[1], "-t:"); CHECK_STREQ(o[2], "-k"); CHECK_STREQ(o[3], "3.1n,3"); CHECK_STREQ(o[4], "file");
+    char *a3[] = {"sort", "+0.2", "-0.5", "-r", NULL};
+    CHECK_EQ(applet_sort_args(4, a3, o, b, 8), 4);
+    CHECK_STREQ(o[2], "1.3,1.5"); CHECK_STREQ(o[3], "-r");
+    char *a4[] = {"sort", "-n", "+x", NULL};
+    CHECK_EQ(applet_sort_args(3, a4, o, b, 8), 3);
+    CHECK_STREQ(o[2], "+x");        /* (not a key: a file name) */
+    char *a5[] = {"sort", "+1.z", NULL};
+    CHECK_EQ(applet_sort_args(2, a5, o, b, 8), -1);
+}
+
 int main(void)
 {
+    RUN(sort_keys);
     RUN(uname);
     RUN(ps);
     RUN(banner);

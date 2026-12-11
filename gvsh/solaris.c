@@ -458,8 +458,30 @@ static const struct { const char *name; int (*fn)(int, char **); } applets[] = {
     {"mount", mount_cmd}, {"more", cat_files}, {"page", cat_files}, {"rsh", rsh_cmd}, {"remsh", rsh_cmd},
 };
 
+/* sort with Solaris' obsolete keys (58adm's help: "sort +1.0") */
+static int sort_cmd(int argc, char **argv)
+{
+    char **av = calloc((size_t)argc * 2 + 2, sizeof *av);
+    char (*bufs)[32] = calloc((size_t)argc + 1, 32);
+    if (!av || !bufs) return 2;
+    int n = applet_sort_args(argc, argv, av, bufs, argc + 1);
+    if (n < 0) { fprintf(stderr, "sort: bad key\n"); return 2; }
+    return gvsh_toybox(n, av);
+}
+
+/* clear: the terminal's screen (ANSI) */
+static int clear_cmd(void)
+{
+    const char *t = getenv("TERM");
+    if (t && *t && strcmp(t, "dumb")) fputs("\033[H\033[2J", stdout);
+    fflush(stdout);
+    return 0;
+}
+
 int gvsh_solaris(const char *name, int argc, char **argv)
 {
+    if (!strcmp(name, "sort")) return sort_cmd(argc, argv);
+    if (!strcmp(name, "clear")) return clear_cmd();
     if (!strcmp(name, "psrinfo")) return put(applet_psrinfo(cpus(), out, sizeof out));
     if (!strcmp(name, "autopush")) return 0;    /* xnskernel applies the autopush configuration itself */
     if (!strcmp(name, "umount")) return 0;
@@ -472,5 +494,5 @@ int gvsh_solaris(const char *name, int argc, char **argv)
 
 const char *const gvsh_solaris_names[] = {
     "swap", "psrinfo", "autopush", "ipcs", "ipcrm", "uname", "date", "echo", "line", "banner", "ps", "ifconfig",
-    "mount", "umount", "more", "page", "rsh", "remsh", "lp", "lpstat", "cancel", NULL,
+    "mount", "umount", "more", "page", "rsh", "remsh", "lp", "lpstat", "cancel", "sort", "clear", NULL,
 };
