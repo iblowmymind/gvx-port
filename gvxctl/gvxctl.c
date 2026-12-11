@@ -133,37 +133,45 @@ static int self_path(char *out, size_t n)
 #endif
 }
 
-/* <home>/releases/<id>/port-services/bin/gvxctl, or $GVX_HOME and releases/current */
-static void find_install(void)
+/* <home>/releases/<id>/port-services/bin/gvxctl, or $GVX_HOME and releases/current.
+   0, or -1 with the reason in why. */
+static int locate_install(char *why, size_t n)
 {
     const char *e = getenv("GVX_HOME");
     char exe[VFS_PATH_MAX];
     if (e && *e) {
-        if (!realpath(e, home)) die("GVX_HOME %s: %s", e, strerror(errno));
+        if (!realpath(e, home)) return snprintf(why, n, "GVX_HOME %s: %s", e, strerror(errno)), -1;
         char cur[VFS_PATH_MAX], t[VFS_PATH_MAX];
         snprintf(cur, sizeof cur, "%s/releases/current", home);
         ssize_t l = readlink(cur, t, sizeof t - 1);
-        if (l <= 0) die("%s: no current release", cur);
+        if (l <= 0) return snprintf(why, n, "%s: no current release", cur), -1;
         t[l] = 0;
         char *b = strrchr(t, '/');
         snprintf(release_id, sizeof release_id, "%s", b ? b + 1 : t);
     } else {
-        if (self_path(exe, sizeof exe) < 0) die("cannot find this program's path");
+        if (self_path(exe, sizeof exe) < 0) return snprintf(why, n, "cannot find this program's path"), -1;
         char *p[5];
         char t[VFS_PATH_MAX];
         snprintf(t, sizeof t, "%s", exe);
         for (int i = 0; i < 5; i++) {
             p[i] = strrchr(t, '/');
-            if (!p[i]) die("%s is not inside an install (releases/<id>/port-services/bin)", exe);
+            if (!p[i]) return snprintf(why, n, "%s is not inside an install (releases/<id>/port-services/bin)", exe), -1;
             *p[i] = 0;
         }
         /* t = <home>, p[4]+1 = "releases", p[3]+1 = <id>, p[2]+1 = "port-services" */
         if (strcmp(p[4] + 1, "releases") || strcmp(p[2] + 1, "port-services") || strcmp(p[1] + 1, "bin"))
-            die("%s is not inside an install (releases/<id>/port-services/bin)", exe);
+            return snprintf(why, n, "%s is not inside an install (releases/<id>/port-services/bin)", exe), -1;
         snprintf(home, sizeof home, "%s", t);
         snprintf(release_id, sizeof release_id, "%s", p[3] + 1);
     }
     snprintf(services, sizeof services, "%s/releases/%s/port-services", home, release_id);
+    return 0;
+}
+
+static void find_install(void)
+{
+    char why[VFS_PATH_MAX + 128];
+    if (locate_install(why, sizeof why) < 0) die("%s", why);
 }
 
 static void setup_layout(void)
@@ -983,6 +991,8 @@ static void start_sds(struct vfs *v)
         char cmd[3 * VFS_PATH_MAX];
         snprintf(cmd, sizeof cmd, "cp -p '%s' '%s'", src, dst);
         if (system(cmd) != 0) lg("cannot copy %s", src);
+        /* (the release is read-only; the File Service rewrites its copy) */
+        chmod(dst, 0644);
     }
     char stamp[VFS_PATH_MAX], have[300] = "";
     P(stamp, sizeof stamp, L.data, "port-services/fixval.stamp");
@@ -1467,6 +1477,12 @@ static int usage(void)
                     "       gvxctl services [SERVER/SERVICE]\n"
                     "       gvxctl sh [-c CMD | ARGS...]\n"
                     "       gvxctl config default | check | show\n"
+                    "       gvxctl release list | use ID | remove ID\n"
+                    "       gvxctl release add PACKAGE.tar.gz|DIR [--prefix DIR] [--sds yes|no] [--standalone yes|no]\n"
+                    "                          [--license FILE | --no-license] [--path yes|no] [--yes] [--force]\n"
+                    "       gvxctl backup create [NAME] | list | restore NAME\n"
+                    "       gvxctl doctor\n"
+                    "       gvxctl license FILE\n"
                     "       gvxctl version\n");
     return 2;
 }
@@ -1476,7 +1492,22 @@ int main(int argc, char **argv)
     const char *me = strrchr(argv[0], '/');
     me = me ? me + 1 : argv[0];
     if (argc == 3 && !strcmp(argv[1], "config") && !strcmp(argv[2], "default")) { fputs(gvx_cfg_default_text, stdout); return 0; }
+    if (argc >= 2 && !strcmp(argv[1], "release")) {
+        /* "release add" makes an install where there is none yet */
+        if (getuid() == 0) die("GlobalView is not installed or run as root");
+        char why[VFS_PATH_MAX + 128];
+        int found = locate_install(why, sizeof why) == 0;
+        if (!found && !(argc >= 3 && !strcmp(argv[2], "add"))) die("%s", why);
+        if (!found && getenv("GVX_HOME") && *getenv("GVX_HOME") && realpath(getenv("GVX_HOME"), home)) found = 1;
+        return gvx_cmd_release(argc - 2, argv + 2, found ? home : NULL);
+    }
     find_install();
+    if (argc >= 2 && (!strcmp(argv[1], "backup") || !strcmp(argv[1], "doctor") || !strcmp(argv[1], "license"))) {
+        if (getuid() == 0) die("GlobalView is not installed or run as root");
+        if (!strcmp(argv[1], "backup")) return gvx_cmd_backup(argc - 2, argv + 2, home, release_id);
+        if (!strcmp(argv[1], "doctor")) return gvx_cmd_doctor(argc - 2, argv + 2, home);
+        return gvx_cmd_license(argc - 2, argv + 2, home);
+    }
     if (argc == 3 && !strcmp(argv[1], "config") && !strcmp(argv[2], "check")) {
         char cfgp[VFS_PATH_MAX], err[512];
         snprintf(cfgp, sizeof cfgp, "%s/config/gvx-port.toml", home);

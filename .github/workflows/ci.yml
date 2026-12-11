@@ -38,7 +38,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update -q
-            sudo apt-get install -yq clang csh libarchive-tools x11-utils x11-xserver-utils libx11-dev libxau-dev ccache
+            sudo apt-get install -yq clang libarchive-tools x11-utils x11-xserver-utils libx11-dev libxau-dev ccache
           else
             brew install pkg-config ccache
             brew install --cask xquartz
@@ -91,7 +91,7 @@ jobs:
           Xvfb :5 -screen 0 1600x1200x24 -nolisten tcp &
           export DISPLAY=:5 GVX_HOME="$RUNNER_TEMP/gvx" GVX_CACHE_STRICT=1 GVX_TEST_WORK="$RUNNER_TEMP/session"
           until xdpyinfo >/dev/null 2>&1; do sleep 1; done
-          build/install.sh --yes --prefix "$GVX_HOME" --bin "$GVX_HOME/bin"
+          build/install.sh --yes --no-license --prefix "$GVX_HOME" --path no
           tests/session/boot.sh first
           tests/session/stop.sh
 

@@ -51,4 +51,19 @@ struct gvx_kbd_in {
     int xquartz;
 };
 int gvx_keyboard(const struct gvx_kbd_in *in, char **out, size_t *outlen, char *msg, size_t msglen);
+
+/* release.c: the install's releases, backups, licence and health.  home: the install
+   (NULL: none found, which only "release add" accepts); release_id: the current release.
+   Each returns the command's exit status. */
+int gvx_cmd_release(int argc, char **argv, const char *home);
+int gvx_cmd_backup(int argc, char **argv, const char *home, const char *release_id);
+int gvx_cmd_doctor(int argc, char **argv, const char *home);
+int gvx_cmd_license(int argc, char **argv, const char *home);
+/* the check of a release directory: the manifest against its index, the indexes' entries
+   against the files, every file against release.sha256.  Problems are printed; their
+   number is returned.  id and platform: what the manifest names.  scratch: a file it may
+   write and remove. */
+int gvx_release_verify(const char *dir, const char *scratch, char *id, size_t idn, char *platform, size_t pn);
+/* this computer's platform as release ids name it ("linux-x86_64", "macos-arm64", ...) */
+const char *gvx_host_platform(void);
 #endif
