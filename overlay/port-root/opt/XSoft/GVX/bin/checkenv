@@ -1,0 +1,216 @@
+#!/bin/sh
+#
+# checkenv
+#
+# Copyright (c) 1992, 1993 by Xerox Corporation. All rights reserved.
+#
+# Script to check for collect data on the runtime environment and
+# to determine if the current host has enough swap space to run cirio.
+#
+# (The port's Bourne shell version of Xerox's C shell script, which the guest no longer
+# has a C shell for; the same checks and the same report.)
+
+set -f
+
+# command paths
+UNAME=/usr/bin/uname
+SED=/usr/bin/sed
+AWK=/usr/bin/awk
+ADB=/usr/bin/adb
+IPCS=/usr/bin/ipcs
+IRIX_IPCS=/usr/sbin/ipcs
+PS=/usr/bin/ps
+
+# commands used to display loaded kernel modules
+MODINFO=/usr/sbin/modinfo         # for SunOS 5.x
+MODSTAT=/usr/etc/modstat          # for SunOS 4.x
+SCLS="/usr/sbin/scls -l"          # for AIX
+ML="/bin/ml list"                 # for IRIX 5.0
+
+# commands used to get swap space info
+SUNOS_SWAP="/usr/sbin/swap -s"    # for SunOS 5.x
+SUNOS_PSTAT="/usr/etc/pstat -s"   # for SunOS 4.x
+AIX_PSTAT="/usr/sbin/pstat -s"    # for AIX
+IRIX_SWAP="/etc/swap -s"          # for IRIX 5.x
+
+# setup variables
+errorexit=1
+enough=0
+exitstatus=$enough
+minswap=`expr 15 \* 1024`
+
+chost=`$UNAME -n`
+host=$chost
+rsh=""
+tmpfile=/tmp/envinfo.tmp.$$
+
+# process arguments
+if [ $# -eq 1 ]; then
+	host=$1
+fi
+if [ "$host" != "$chost" ]; then rsh="rsh $host"; fi
+
+# the major release of a SunOS release number ("5.6": 5)
+major() { echo $1 | $SED -e 's/\./ /' | $AWK '{print $1}'; }
+
+# We need to distinguish the SunOS release between 4.x and 5.x
+hostos=`$rsh $UNAME -s` || echo Unable to get OS name for $host.
+if [ "$hostos" = "SunOS" ]; then
+	if hostos_rel=`$rsh $UNAME -r`; then
+		if [ "`major $hostos_rel`" -gt 4 ]; then hostos="SunOS5"; fi
+	else
+		echo Unable to get OS release for $host.
+	fi
+fi
+
+chostos=`$UNAME -s` || echo Unable to get OS name for $chost.
+if [ "$chostos" = "SunOS" ]; then
+	if chostos_rel=`$UNAME -r`; then
+		if [ "`major $chostos_rel`" -gt 4 ]; then chostos="SunOS5"; fi
+	else
+		echo Unable to get OS release for $chost.
+	fi
+fi
+
+modcommand=""
+pscommand=""
+swapcmd=""
+cswapcmd=""
+# setup platform dependent commands
+case "$hostos" in
+SunOS5)	modcommand="$rsh $MODINFO"; swapcmd="$rsh $SUNOS_SWAP"; pscommand="$rsh $PS -eadlf" ;;
+SunOS)	modcommand="$rsh $MODSTAT"; swapcmd="$rsh $SUNOS_PSTAT"; pscommand="$rsh $PS -auxw" ;;
+AIX)	modcommand="$rsh $SCLS"; swapcmd="$rsh $AIX_PSTAT"; pscommand="$rsh $PS -eadlf" ;;
+IRIX)	modcommand="$rsh $ML"; swapcmd="$rsh $IRIX_SWAP"; pscommand="$rsh $PS -el" ;;
+esac
+case "$chostos" in
+SunOS5)	cswapcmd="$SUNOS_SWAP" ;;
+SunOS)	cswapcmd="$SUNOS_PSTAT" ;;
+AIX)	cswapcmd="$AIX_PSTAT" ;;
+IRIX)	cswapcmd="$IRIX_SWAP" ;;
+esac
+
+# get kernel and architecture information
+echo ""
+echo ARCHITECTURE AND KERNEL INFORMATION
+
+archname=""
+if [ "$hostos" = "SunOS" ] || [ "$hostos" = "SunOS5" ]; then
+	archname=`$rsh $UNAME -m`
+fi
+unixname=`$rsh $UNAME -a`
+
+if [ -n "$archname" ]; then
+	echo "Architecture: $archname"
+else
+	echo "Architecture: UNABLE TO DETERMINE"
+fi
+
+if [ -n "$unixname" ]; then
+	set -- $unixname
+	echo "        Name: $2"
+	echo "          OS: $1 release $3 version $4"
+	if [ "$hostos" = "SunOS" ]; then
+		printf "      Banner: "
+		echo "version?s" | $rsh $ADB /vmunix | $AWK '/^_version:$/ {next} /^_version:./ {print substr($0, 11); next} {printf "              %s\n", $0}'
+	fi
+else
+	cant="UNABLE TO DETERMINE"
+	echo "        Name: $cant"
+	echo "          OS: $cant"
+	echo "      Banner: $cant"
+fi
+
+# get mod loadable kernel driver information
+echo ""
+echo " -- Mod Loadable Kernel Driver Information"
+if [ "x$modcommand" != "x" ]; then
+	$modcommand
+fi
+
+# collect memory usage values
+echo ""
+echo MEMORY USAGE INFORMATION
+
+# get host swap space values
+echo "-- Swap Space --"
+if [ "x$swapcmd" != "x" ]; then
+	$swapcmd
+fi
+
+# check to see if swap space on chost is "enough"
+if [ "x$cswapcmd" != "x" ]; then
+	cswapuse=`$cswapcmd`
+else
+	cswapuse=""
+fi
+
+cswap=0
+cswap1=""
+case "$chostos" in
+SunOS5|SunOS)
+	if [ "$cswapuse" != "" ]; then
+		cswap1=`echo "$cswapuse" | sed -n 's:^.* \([0-9]*\)k available.*$:\1:p'`
+	fi ;;
+AIX)
+	if [ "$cswapuse" != "" ]; then
+		cswap1=`echo "$cswapuse" | tr '\012' ' ' | awk '{entry = $NF} END {print entry}'`
+	fi ;;
+IRIX)
+	if [ "$cswapuse" != "" ]; then
+		cswap1=`echo "$cswapuse" | awk '{entry = $(NF-2)/2} END {print entry}'`
+	fi ;;
+esac
+cswap2=`echo $cswap1 | tr -d '0123456789'`
+if [ "$cswap1" != "$cswap2" ]; then cswap=$cswap1; fi
+
+if [ $cswap -lt $minswap ]; then
+	echo "The current host, $chost, has ${cswap}k of swap space available.  This isn't enough to run cirio.  At least ${minswap}k bytes are needed."
+	exitstatus=$errorexit
+else
+	echo "The current host, $chost, has enough swap space (${cswap}k>${minswap}k) to run cirio."
+	exitstatus=$enough
+fi
+
+echo ""
+echo "-- Shared Memory and Semaphores --"
+if [ "$hostos" = "IRIX" ]; then
+	$rsh $IRIX_IPCS -m -s
+else
+	$rsh $IPCS -m -s
+fi
+
+# collect information on X server and window manager
+echo ""
+echo WINDOW MANAGER INFORMATION
+if [ "x$pscommand" != "x" ]; then
+	$pscommand > $tmpfile
+	egrep '^USER|UID|wm' $tmpfile
+fi
+
+if [ -z "${OPENWINHOME+set}" ]; then
+	OPENWINHOME=/usr/openwin
+fi
+echo ""
+echo X-SERVER INFORMATION
+if [ "`egrep 'wm' $tmpfile | wc -l`" -le 0 ]; then
+	echo "Can't get X-Server information for $host" > $tmpfile
+else
+	xdpypgm=xdpyinfo
+	xdpyargs="-display ${host}:0"
+	wiredpgm="/usr/bin/X11/${xdpypgm}"
+	wiredpgm2="$OPENWINHOME/${xdpypgm}"
+	if ! $xdpypgm $xdpyargs > $tmpfile 2>&1; then
+		if [ -e $wiredpgm ]; then
+			rsh $host $wiredpgm $xdpyargs > $tmpfile 2>&1
+		elif [ -e $wiredpgm2 ]; then
+			rsh $host $wiredpgm2 $xdpyargs > $tmpfile 2>&1
+		else
+			echo "Can't get X-Server information for $host" > $tmpfile
+		fi
+	fi
+fi
+
+cat $tmpfile
+/bin/rm $tmpfile
+exit $exitstatus

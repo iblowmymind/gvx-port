@@ -1,0 +1,76 @@
+#!/bin/sh
+# startgvx
+#
+# Copyright (c) 1995, Xerox Corporation. All rights reserved.
+#
+# This script simplifies starting GlobalView for XWindows. It sets up a basic Unix shell
+# environment, and then invokes the gvx command.
+#
+# (The port's Bourne shell version of Xerox's C shell script, which the guest no longer
+# has a C shell for; it does what that one did, in the same order.)
+
+# check permission on /tmp, needs to be at least rw for others
+if [ ! -d /tmp ]; then
+	echo "Error: Cannot find /tmp directory."
+	exit 1
+fi
+perm=`ls -ld /tmp | cut -c8,9,10`
+case "$perm" in
+rwx|rwt|rws) ;;
+*)	echo "Error: gvx does not have read/write/execute permission on /tmp"
+	exit 1 ;;
+esac
+
+# Determine X11 bin and lib locations for subsequent use
+if [ -n "${OPENWINHOME+set}" ]; then
+	X11bin=$OPENWINHOME/bin
+	X11lib=$OPENWINHOME/lib
+else
+	X11bin=/usr/openwin/bin
+	X11lib=/usr/openwin/lib
+fi
+
+# Set $LM_LICENSE_FILE
+if [ -n "${LM_LICENSE_FILE+set}" ]; then
+	LM_LICENSE_FILE="${LM_LICENSE_FILE}:/opt/XSoft/License/license.dat"
+else
+	LM_LICENSE_FILE=/opt/XSoft/License/license.dat
+fi
+export LM_LICENSE_FILE
+
+# Set $LD_LIBRARY_PATH
+if [ -n "${LD_LIBRARY_PATH+set}" ]; then
+	LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${X11lib}
+else
+	LD_LIBRARY_PATH=$X11lib
+fi
+export LD_LIBRARY_PATH
+
+# Set $DISPLAY
+if [ -n "${DISPLAY+set}" ]; then
+	displayhost=`echo $DISPLAY | awk -F':' '{print $1}'`
+	if [ "$displayhost" = "" ]; then
+		DISPLAY=unix:0
+		displayhost=`uname -n`
+	elif [ "$displayhost" = "unix" ]; then
+		displayhost=`uname -n`
+	fi
+else
+	DISPLAY=unix:0
+	displayhost=`uname -n`
+fi
+export DISPLAY
+
+# Insure access to XServer.
+$X11bin/xhost +$displayhost >/dev/null 2>&1
+
+# Add Word for Word filters directory to search path
+if [ -e /wfw ]; then
+	PATH=$PATH:/wfw
+	export PATH
+fi
+
+# Start GVX.
+/opt/XSoft/bin/gvx $*
+
+exit 0
