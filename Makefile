@@ -20,19 +20,10 @@ VFS_HDR := vfs/vfs.h vfs/vfs_internal.h vfs/sha256.h vfs/layout.h vfs/exec.h vfs
 VFS_OBJ := $(VFS_SRC:%.c=$(OUT)/%.o)
 LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 
-# the shell bridge (bridge/gvxbridge.c): a shared library with its own position-independent
-# copy of libgvxvfs; Linux (LD_PRELOAD)
-BRIDGE  := $(OUT)/lib/gvxbridge.so
-ifeq ($(UNAME_S),Darwin)
-BRIDGE_LDFLAGS := -dynamiclib
-else
-BRIDGE_LDFLAGS := -shared -ldl
-endif
-
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
-         $(OUT)/tests/test_pidreg $(OUT)/tests/test_bridge $(OUT)/tests/test_rtfs \
+         $(OUT)/tests/test_pidreg $(OUT)/tests/test_rtfs \
          $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh
-PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(BRIDGE) $(OUT)/bin/gvxctl $(OUT)/bin/gvsh
+PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh
 
 # gvxctl: the session supervisor
 GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
@@ -41,10 +32,6 @@ GVXCTL_HDR := gvxctl/gvxctl.h
 all: $(LIBVFS) $(PROGS)
 
 include gvsh/gvsh.mk
-
-$(BRIDGE): bridge/gvxbridge.c $(VFS_SRC) $(VFS_HDR)
-	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -fPIC -fno-delete-null-pointer-checks -o $@ bridge/gvxbridge.c $(VFS_SRC) $(BRIDGE_LDFLAGS)
 
 $(OUT)/vfs/%.o: vfs/%.c $(VFS_HDR)
 	@mkdir -p $(dir $@)
@@ -86,13 +73,9 @@ $(OUT)/tests/test_pidreg: tests/unit/test_pidreg.c tests/unit/harness.h $(LIBVFS
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
 
-$(OUT)/tests/test_bridge: tests/unit/test_bridge.c tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS) $(BRIDGE)
-	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DBRIDGE_SO='"$(BRIDGE)"' -o $@ $< $(LIBVFS)
-
 $(OUT)/tests/test_gvsh: tests/unit/test_gvsh.c tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS) $(GVSH)
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DGVSH_BIN='"$(GVSH)"' -o $@ $< $(LIBVFS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DGVSH_BIN='"$(GVSH)"' -DLF_GVSH='"$(GVSH)"' -o $@ $< $(LIBVFS)
 
 # the runtime's file layer, compiled alone with the few runtime symbols it uses stubbed
 $(OUT)/tests/test_rtfs: tests/unit/test_rtfs.c runtime/rt_fs.c runtime/rt_fs.h runtime/host.h tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS)

@@ -9,8 +9,8 @@
  *                                                   (starts the network services if no
  *                                                   session runs)
  *   gvxctl services [SERVER/SERVICE]                setty, the Services Executive
- *   gvxctl sh [-c CMD | ARGS...]                    a shell with the session's view of the
- *                                                   file system (the shell bridge)
+ *   gvxctl sh [-c CMD | ARGS...]                    the guest's shell (gvsh) with the
+ *                                                   session's view of the file system
  *   gvxctl config default | check | show            the configuration file's defaults; check
  *                                                   it; the settings in effect
  *   gvxctl version
@@ -1016,7 +1016,7 @@ static int gvx_main_ended(void)
 static void startgvx_env(const char *gvxdpy, const char *hostdpy)
 {
     char lp[VFS_PATH_MAX], vps[16];
-    setenv("SHELL", "/bin/csh", 1);
+    setenv("SHELL", "/bin/sh", 1);
     setenv("LANG", "C", 1);
     setenv("OPENWINHOME", "/usr/openwin", 1);
     setenv("PATH", "/opt/XSoft/port/bin:/usr/bin:/bin:/usr/sbin:/usr/openwin/bin:/opt/XSoft/bin", 1);
@@ -1364,24 +1364,22 @@ static int cmd_status(void)
     return 0;
 }
 
-/* a shell (or a command) with the session's view: the host's shell through the bridge */
+/* the guest's shell (or a command through it), in the session's view: /bin/sh is gvsh */
 static int cmd_sh(int argc, char **argv)
 {
     setup_layout();
     session_env();
-    char b[VFS_PATH_MAX];
-    snprintf(b, sizeof b, "%s/lib/gvxbridge.so", services);
-    const char *gb = getenv("GVX_BRIDGE");
-    setenv("LD_PRELOAD", gb && *gb ? gb : b, 1);
     const char *cwd = getenv("GVX_CWD");
     if (!cwd || cwd[0] != '/') setenv("GVX_CWD", "/", 1);
-    if (!strcmp(getenv("GVX_CWD"), "/") && chdir("/") < 0) { }
+    struct vfs *v = gvx_layout_vfs(&L, getuid(), getgid());
+    if (!v) die("cannot open the session's view: %s", strerror(errno));
+    if (vfs_set_cwd(v, getenv("GVX_CWD")) < 0) vfs_set_cwd(v, "/");
     char *av[256];
     int k = 0;
     av[k++] = sv("sh");
     for (int i = 0; i < argc && k < 255; i++) av[k++] = argv[i];
     av[k] = NULL;
-    execv("/bin/sh", av);
+    gvx_exec_run(v, &L, "/bin/sh", av, environ, NULL);
     die("/bin/sh: %s", strerror(errno));
 }
 

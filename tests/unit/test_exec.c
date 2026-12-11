@@ -150,7 +150,7 @@ TEST(exec_twin_from_release)
     CHECK_EQ(x.kind, GVX_EXEC_FILE);
     CHECK_EQ(x.via, GVX_VIA_LOWER);
     CHECK(strstr(x.path, "/releases/r1/port-root/.gvx-native/opt/XSoft/bin/prog") != NULL);
-    CHECK_EQ(x.bridge, 0);
+    CHECK_STREQ(x.applet, "");
     /* through a guest symlink */
     REQUIRE(gvx_exec_resolve(V, &F.L, "/scsx/bin/srv", &x) == 0);
     CHECK_EQ(x.kind, GVX_EXEC_FILE);
@@ -240,26 +240,37 @@ TEST(exec_scripts)
 {
     struct gvx_exec x;
     char *out[16];
+    /* the interpreter is the guest's /bin/sh: gvsh */
     REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/script.sh", &x) == 0);
     CHECK_EQ(x.kind, GVX_EXEC_SCRIPT);
-    CHECK_EQ(x.interp, GVX_INTERP_SH);
-    CHECK_EQ(x.bridge, 1);
+    CHECK_STREQ(x.interp, "/bin/sh");
+    CHECK(strstr(x.path, "/releases/r1/port-root/opt/XSoft/port/bin/gvsh") != NULL);
     char *a1[] = {"script.sh", "one", NULL};
     REQUIRE(gvx_exec_argv(&x, a1, out, 16) == 3);
-    CHECK_STREQ(out[0], gvx_exec_host_interp(GVX_INTERP_SH));
+    CHECK_STREQ(out[0], "/bin/sh");
     CHECK_STREQ(out[1], "/opt/XSoft/bin/script.sh");
     CHECK_STREQ(out[2], "one");
-    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/cscript", &x) == 0);
-    CHECK_EQ(x.interp, GVX_INTERP_CSH);
+    /* the C shell is not the guest's: as when an interpreter is missing */
+    CHECK(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/cscript", &x) < 0 && errno == ENOENT);
+    /* an interpreter with an argument */
+    fx_write(lfp(&F, "data/root/opt/XSoft/bin/awks"), "#!/usr/bin/awk -f\nBEGIN { print 1 }\n");
+    chmod(lfp(&F, "data/root/opt/XSoft/bin/awks"), 0755);
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/awks", &x) == 0);
     CHECK_STREQ(x.interp_arg, "-f");
-    char *a2[] = {"cscript", NULL};
+    char *a2[] = {"awks", NULL};
     REQUIRE(gvx_exec_argv(&x, a2, out, 16) == 3);
+    CHECK_STREQ(out[0], "/usr/bin/awk");
     CHECK_STREQ(out[1], "-f");
-    CHECK_STREQ(out[2], "/opt/XSoft/bin/cscript");
+    CHECK_STREQ(out[2], "/opt/XSoft/bin/awks");
     /* no "#!": the Bourne shell, as Solaris' shells treat it */
     REQUIRE(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/plain", &x) == 0);
     CHECK_EQ(x.kind, GVX_EXEC_SCRIPT);
-    CHECK_EQ(x.interp, GVX_INTERP_SH);
+    CHECK_STREQ(x.interp, "/bin/sh");
+    CHECK(strstr(x.path, "/opt/XSoft/port/bin/gvsh") != NULL);
+    /* an interpreter that is a script itself: not run (as execve) */
+    fx_write(lfp(&F, "data/root/opt/XSoft/bin/viascript"), "#!/opt/XSoft/bin/script.sh\n");
+    chmod(lfp(&F, "data/root/opt/XSoft/bin/viascript"), 0755);
+    CHECK(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/viascript", &x) < 0);
     /* a guest working directory resolves relative program paths */
     REQUIRE(vfs_chdir(V, "/opt/XSoft") == 0);
     REQUIRE(gvx_exec_resolve(V, &F.L, "bin/script.sh", &x) == 0);
@@ -271,28 +282,48 @@ TEST(exec_shells_and_commands)
 {
     struct gvx_exec x;
     char *out[16];
+    /* /bin/sh: gvsh, by the name it was run by */
     REQUIRE(gvx_exec_resolve(V, &F.L, "/bin/sh", &x) == 0);
-    CHECK_EQ(x.kind, GVX_EXEC_HOSTCMD);
-    CHECK_EQ(x.bridge, 1);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_STREQ(x.guest, GVX_GVSH);
+    CHECK_STREQ(x.applet, "sh");
     char *a[] = {"sh", "-c", "cd /nowhere; echo x", NULL};
-    REQUIRE(gvx_exec_argv(&x, a, out, 16) == 5);
+    REQUIRE(gvx_exec_argv(&x, a, out, 16) == 3);
     CHECK_STREQ(out[0], "sh");
-    CHECK_STREQ(out[1], "-c");
-    CHECK(strstr(out[2], "command cd") != NULL);
-    CHECK_STREQ(out[4], "cd /nowhere; echo x");
-    REQUIRE(gvx_exec_resolve(V, &F.L, "/usr/bin/pwd", &x) == 0);
-    CHECK_EQ(x.kind, GVX_EXEC_PWD);
-    REQUIRE(gvx_exec_resolve(V, &F.L, "/usr/bin/awk", &x) == 0);
-    CHECK_EQ(x.interp, GVX_INTERP_AWK);
-    /* a Solaris command the release does not have: the host's */
-    REQUIRE(gvx_exec_resolve(V, &F.L, "/bin/cat", &x) == 0);
-    CHECK_EQ(x.kind, GVX_EXEC_HOSTCMD);
-    CHECK(access(x.path, X_OK) == 0);
+    CHECK_STREQ(out[2], "cd /nowhere; echo x");
+    char *login[] = {"-sh", NULL};
+    REQUIRE(gvx_exec_argv(&x, login, out, 16) == 1);
+    CHECK_STREQ(out[0], "-sh");
+    /* argv[0] another name: the command's */
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/usr/sbin/swap", &x) == 0);
+    CHECK_STREQ(x.applet, "swap");
+    char *sw[] = {"/opt/XSoft/bin/whatever", "-s", NULL};
+    REQUIRE(gvx_exec_argv(&x, sw, out, 16) == 2);
+    CHECK_STREQ(out[0], "swap");
+    CHECK_STREQ(out[1], "-s");
+    char *sw2[] = {"/usr/sbin/swap", "-s", NULL};
+    REQUIRE(gvx_exec_argv(&x, sw2, out, 16) == 2);
+    CHECK_STREQ(out[0], "/usr/sbin/swap");
+    REQUIRE(gvx_exec_resolve(V, &F.L, "/usr/ucb/echo", &x) == 0);
+    CHECK_STREQ(x.applet, "echo");
+    /* gvsh by its own name keeps argv */
+    REQUIRE(gvx_exec_resolve(V, &F.L, GVX_GVSH, &x) == 0);
+    CHECK_STREQ(x.applet, "gvsh");
+    char *g[] = {"sh", "-c", "true", NULL};
+    REQUIRE(gvx_exec_argv(&x, g, out, 16) == 3);
+    CHECK_STREQ(out[0], "sh");
+    /* a command the view does not have: no host program stands in */
     CHECK(gvx_exec_resolve(V, &F.L, "/usr/bin/no-such-command-gvx", &x) < 0 && errno == ENOENT);
+    CHECK(gvx_exec_resolve(V, &F.L, "/bin/csh", &x) < 0 && errno == ENOENT);
+    CHECK(gvx_exec_resolve(V, &F.L, "/usr/openwin/bin/xhost", &x) < 0 && errno == ENOENT);
     CHECK(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin/missing", &x) < 0 && errno == ENOENT);
     CHECK(gvx_exec_resolve(V, &F.L, "/opt/XSoft/bin", &x) < 0 && errno == EACCES);
-    /* the guest's working directory resolves relative commands */
     CHECK(gvx_exec_resolve(V, &F.L, "", &x) < 0);
+    /* outside a session: the host's files */
+    REQUIRE(gvx_exec_resolve(NULL, NULL, lf_native(), &x) == 0);
+    CHECK_EQ(x.kind, GVX_EXEC_FILE);
+    CHECK_STREQ(x.path, lf_native());
+    CHECK_STREQ(x.applet, "");
 }
 
 TEST(exec_magic)

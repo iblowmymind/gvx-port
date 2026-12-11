@@ -29,7 +29,7 @@ static int runv(int insession, const char *cwd, char *out, size_t n, const char 
         snprintf(home, sizeof home, "GVX_HOME=%s", F.home);
         snprintf(sess, sizeof sess, "GVX_SESSION=%s", gvx_layout_session(&F.L, sid, sizeof sid));
         snprintf(cw, sizeof cw, "GVX_CWD=%s", cwd ? cwd : "/");
-        char *env[] = {home, sess, cw, "PATH=/usr/bin:/bin", "TZ=UTC", NULL};
+        char *env[] = {home, sess, cw, "PATH=/usr/bin:/bin:/usr/sbin", "TZ=UTC", NULL};
         char *noenv[] = {"PATH=/usr/bin:/bin", "TZ=UTC", NULL};
         execve(gvsh, (char *const *)argv, insession ? env : noenv);
         _exit(127);
@@ -198,6 +198,73 @@ TEST(solaris_commands)
     CHECK(strchr(out, '#') != NULL);
 }
 
+TEST(commands_run_through_the_view)
+{
+    /* the shell runs its commands through the session's exec dispatch: /bin and /usr/bin
+       are links to gvsh, scripts get the guest's /bin/sh */
+    char out[8192];
+    CHECK_EQ(SH(out, "cd /opt/XSoft/etc; /bin/pwd; pwd; /usr/bin/pwd"), 0);
+    CHECK_STREQ(out, "/opt/XSoft/etc\n/opt/XSoft/etc\n/opt/XSoft/etc\n");
+    CHECK_EQ(SH(out, "cat /opt/XSoft/etc/conf | sed s/conf/CONF/ | /bin/cat"), 0);
+    CHECK_STREQ(out, "CONF\n");
+    CHECK_EQ(SH(out, "/opt/XSoft/bin/script.sh"), 0);
+    CHECK_STREQ(out, "hi\n");
+    CHECK_EQ(SH(out, "cd /opt/XSoft/bin && ./script.sh && PATH=/opt/XSoft/bin:$PATH script.sh"), 0);
+    CHECK_STREQ(out, "hi\nhi\n");
+    CHECK_EQ(SH(out, "/opt/XSoft/bin/plain"), 0);
+    CHECK_STREQ(out, "plain\n");
+    /* a script sees the guest's working directory */
+    fx_write(lfp(&F, "data/root/opt/XSoft/bin/where"), "#!/bin/sh\npwd\n/bin/pwd\n");
+    chmod(lfp(&F, "data/root/opt/XSoft/bin/where"), 0755);
+    CHECK_EQ(SH(out, "cd /opt/XSoft/etc && /opt/XSoft/bin/where"), 0);
+    CHECK_STREQ(out, "/opt/XSoft/etc\n/opt/XSoft/etc\n");
+    /* the guest has no C shell, and no host program stands in for a missing command */
+    CHECK(SH(out, "/opt/XSoft/bin/cscript") != 0);
+    CHECK(!strstr(out, "hi"));
+    CHECK_EQ(SH(out, "xhost +localhost; echo $?"), 0);
+    CHECK_STREQ(out, "sh: 1: xhost: not found\n127\n");
+    CHECK_EQ(SH(out, "/usr/openwin/bin/xhost +localhost >/dev/null 2>&1; echo $?"), 0);
+    CHECK_STREQ(out, "127\n");
+    /* Solaris commands under their paths */
+    CHECK_EQ(SH(out, "echo one | line; echo two | /usr/bin/line; /usr/ucb/echo three"), 0);
+    CHECK_STREQ(out, "one\ntwo\nthree\n");
+    CHECK_EQ(SH(out, "ps -f | cut -c1-20 | head -1"), 0);
+    CHECK_STREQ(out, "     UID   PID  PPID\n");
+}
+
+TEST(xerox_command_lines)
+{
+    /* command lines Xerox's programs and scripts run (sh -c) */
+    char out[8192];
+    CHECK_EQ(SH(out, "/usr/sbin/swap -s | /usr/bin/awk '{print substr($11,1,length($11)-1)}' > /tmp/.SWAP; cat /tmp/.SWAP"), 0);
+    CHECK(out[0] >= '0' && out[0] <= '9' && strspn(out, "0123456789") == strlen(out) - 1);
+    CHECK_EQ(SH(out, "swap -s"), 0);
+    CHECK(strncmp(out, "total: ", 7) == 0 && strstr(out, "k available\n"));
+    CHECK_EQ(SH(out, "date 121117302026 >/dev/null; echo $?; date 12111628126 >/dev/null; echo $?"), 0);
+    CHECK_STREQ(out, "0\n0\n");
+    CHECK_EQ(SH(out, "set -- `uname -a`; echo $1 $3; uname -n | wc -l"), 0);
+    CHECK(strncmp(out, "SunOS 5.6\n", 10) == 0 && strstr(out + 10, "1\n"));
+    /* XWSScript: "set -- $line" over ps -f, the owner and the process number */
+    CHECK_EQ(SH(out, "ps -f | cut -c1-20 | while read u p rest; do echo \"$u\"; break; done"), 0);
+    CHECK_STREQ(out, "UID\n");
+}
+
+TEST(startgvx)
+{
+    /* the Bourne shell version of startgvx (overlay/port-root) runs gvx with its switches,
+       DISPLAY, the licence file and the library path set */
+    char out[8192], src[PATH_MAX];
+    snprintf(src, sizeof src, "%s", "overlay/port-root/opt/XSoft/GVX/bin/startgvx");
+    lf_copy(src, lfp(&F, "data/root/opt/XSoft/GVX/bin/startgvx"), 0755);
+    fx_write(lfp(&F, "data/root/opt/XSoft/bin/gvx"),
+             "#!/bin/sh\necho \"gvx $*\"\necho \"$DISPLAY $LM_LICENSE_FILE $LD_LIBRARY_PATH\"\n");
+    chmod(lfp(&F, "data/root/opt/XSoft/bin/gvx"), 0755);
+    CHECK_EQ(SH(out, "unset DISPLAY LM_LICENSE_FILE LD_LIBRARY_PATH OPENWINHOME; /opt/XSoft/GVX/bin/startgvx -x -y"), 0);
+    CHECK_STREQ(out, "gvx -x -y\nunix:0 /opt/XSoft/License/license.dat /usr/openwin/lib\n");
+    CHECK_EQ(SH(out, "DISPLAY=host:5 OPENWINHOME=/ow LM_LICENSE_FILE=/l /opt/XSoft/GVX/bin/startgvx"), 0);
+    CHECK_STREQ(out, "gvx \nhost:5 /l:/opt/XSoft/License/license.dat /ow/lib\n");
+}
+
 TEST(outside_a_session)
 {
     /* without GVX_SESSION gvsh is a plain shell on the host's files */
@@ -219,6 +286,9 @@ int main(void)
     RUN(commands);
     RUN(copies_and_removals);
     RUN(solaris_commands);
+    RUN(commands_run_through_the_view);
+    RUN(xerox_command_lines);
+    RUN(startgvx);
     RUN(outside_a_session);
     lf_cleanup(&F);
     return harness_done();

@@ -40,7 +40,7 @@ int gvsh_toybox(int argc, char **argv)
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: gvsh [sh arguments]   (the shell)\n       gvsh COMMAND [arguments]\ncommands: sh");
+    fprintf(stderr, "usage: gvsh [sh arguments]   (the shell)\n       gvsh COMMAND [arguments]\n       gvsh --list\ncommands: sh");
     for (int i = 0; toybox_names[i]; i++) fprintf(stderr, " %s", toybox_names[i]);
     for (int i = 0; gvsh_solaris_names[i]; i++) if (!listed(toybox_names, gvsh_solaris_names[i])) fprintf(stderr, " %s", gvsh_solaris_names[i]);
     fprintf(stderr, "\n");
@@ -61,12 +61,21 @@ int main(int argc, char **argv)
     snprintf(name, sizeof name, "%s", b ? b + 1 : argv[0]);
     if (name[0] == '-') memmove(name, name + 1, strlen(name));   /* (a login shell's "-sh") */
     if (!strcmp(name, "gvsh")) {
-        if (argc > 1 && argv[1][0] != '-' && strcmp(argv[1], "sh") && strchr(argv[1], '/') == NULL) {
-            argc--, argv++;
-            snprintf(name, sizeof name, "%s", argv[0]);
-        } else if (argc > 1 && !strcmp(argv[1], "--help")) {
+        if (argc > 1 && !strcmp(argv[1], "--help")) {
             usage();
             return 0;
+        }
+        if (argc > 1 && !strcmp(argv[1], "--list")) {
+            /* every name gvsh answers to, one a line (build.sh links them) */
+            printf("sh\n");
+            for (unsigned i = 0; i < sizeof aliases / sizeof *aliases; i++) printf("%s\n", aliases[i].alias);
+            for (int i = 0; toybox_names[i]; i++) printf("%s\n", toybox_names[i]);
+            for (int i = 0; gvsh_solaris_names[i]; i++) if (!listed(toybox_names, gvsh_solaris_names[i])) printf("%s\n", gvsh_solaris_names[i]);
+            return 0;
+        }
+        if (argc > 1 && argv[1][0] != '-' && strchr(argv[1], '/') == NULL) {
+            argc--, argv++;
+            snprintf(name, sizeof name, "%s", argv[0]);
         } else
             snprintf(name, sizeof name, "sh");
     }

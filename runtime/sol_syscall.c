@@ -987,39 +987,6 @@ int rt_priv_ok(int r)
     return r;
 }
 
-/* Rewrite a command line a host shell will run (sh -c "..."): GlobalView's UNIX Printing
-   runs the Solaris LP commands ("LC_ALL=C;export LC_ALL;/usr/bin/lp -c -d <printer>
-   <file>", "lpstat -o", "/usr/bin/cancel <id>"); the host shell would find the host's, so
-   they become the session's shims (port-services/bin, tools/gvx-lp.py).
-   Returns 1 if out differs from in. */
-int rt_rewrite_cmd(const char *in, char *out, size_t n)
-{
-    static const struct { const char *sol, *nat; } cmds[] = {
-        {"/usr/bin/lp ", "lp"}, {"/usr/bin/cancel ", "cancel"}, {"lpstat ", "lpstat"},
-    };
-    if (!rt_layout) return 0;
-    const char *src = in;
-    char *o = out, *end = out + n - 256;
-    int changed = 0;
-    while (*src && o < end) {
-        int bound = src == in || strchr(" ;|&(`'\"=:", src[-1]);
-        int hit = 0;
-        for (unsigned k = 0; bound && k < sizeof cmds / sizeof cmds[0]; k++) {
-            size_t l = strlen(cmds[k].sol);
-            char rel[64], nb[4096];
-            snprintf(rel, sizeof rel, "port-services/bin/%s", cmds[k].nat);
-            const char *nat = gvx_layout_path(rt_layout, rt_layout->release, rel, nb, sizeof nb);
-            if (!strncmp(src, cmds[k].sol, l) && access(nat, X_OK) == 0) {
-                o += snprintf(o, end - o, "%s ", nat);
-                src += l; hit = 1; changed = 1; break;
-            }
-        }
-        if (!hit) *o++ = *src++;
-    }
-    *o = 0;
-    return changed && strcmp(in, out) != 0;
-}
-
 /* SysV IPC objects the session made: gvxctl removes them when the session ends */
 static void ipc_note(const char *kind, long id)
 {
@@ -1040,15 +1007,12 @@ static void ipc_note(const char *kind, long id)
     rt_nofile_lift(0);
 }
 
-/* Run a program for the guest (execve and the libc exec thunks): the command adjustments a
-   host shell needs, the virtual credentials, then the session's exec dispatch (rt_fs.c).
-   argv and envp are modified in place (envp needs a free slot).  Returns only on failure. */
+/* Run a program for the guest (execve and the libc exec thunks): the virtual credentials,
+   then the session's exec dispatch (rt_fs.c).  envp is modified in place (it needs a free
+   slot).  Returns only on failure. */
 int rt_host_exec(const char *p, char **argv, char **envp)
 {
     int i;
-    static char shcmd[8192];
-    if (argv[0] && argv[1] && argv[2] && !strcmp(argv[1], "-c") && strlen(argv[2]) < 4096)
-        if (rt_rewrite_cmd(argv[2], shcmd, sizeof shcmd)) argv[2] = shcmd;
     /* virtual credentials for the new program */
     static char vcenv[96];
     if (vc_on) {
