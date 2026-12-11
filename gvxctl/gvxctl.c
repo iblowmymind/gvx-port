@@ -5,6 +5,10 @@
  *                                                   the same command)
  *   gvxctl stop [--force]                           end the running session
  *   gvxctl status                                   is a session running, and what
+ *   gvxctl fileservice                              58adm, the File Service's administration
+ *                                                   (starts the network services if no
+ *                                                   session runs)
+ *   gvxctl services [SERVER/SERVICE]                setty, the Services Executive
  *   gvxctl sh [-c CMD | ARGS...]                    a shell with the session's view of the
  *                                                   file system (the shell bridge)
  *   gvxctl config default | check                   the configuration file's defaults; check it
@@ -50,6 +54,7 @@
 #endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <sys/sysctl.h>
 #endif
 
 extern char **environ;
@@ -87,6 +92,8 @@ static void say(const char *fmt, ...)
     fflush(stdout);
     lg("%s", b);
 }
+static pid_t supervisor;        /* this process, once it supervises a session */
+static void teardown(void);
 static void die(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
 static void die(const char *fmt, ...)
 {
@@ -97,6 +104,8 @@ static void die(const char *fmt, ...)
     va_end(ap);
     fprintf(stderr, "gvxctl: %s\n", b);
     lg("error: %s", b);
+    /* a failed start: what was started already is stopped again */
+    if (supervisor && supervisor == getpid()) teardown();
     exit(1);
 }
 
@@ -188,12 +197,22 @@ static void session_env(void)
 /* ------------------------------------------------------------------ run/ */
 static int lockfd = -1;
 
+/* the session lock: held by a session's supervisor (and its watchdog) for the session's
+   life, and for a moment by gvxctl status, stop and start when they look; without wait a
+   lock that stays held for a second means a session */
 static int take_lock(int wait)
 {
     char p[VFS_PATH_MAX];
-    lockfd = open(P(p, sizeof p, L.run, "session.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (lockfd < 0) lockfd = open(P(p, sizeof p, L.run, "session.lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (lockfd < 0) die("%s: %s", p, strerror(errno));
-    return flock(lockfd, LOCK_EX | (wait ? 0 : LOCK_NB));
+    if (wait) return flock(lockfd, LOCK_EX);
+    for (int i = 0; i < 10; i++) {
+        if (flock(lockfd, LOCK_EX | LOCK_NB) == 0) return 0;
+        if (errno != EWOULDBLOCK) return -1;
+        usleep(100000);
+    }
+    errno = EWOULDBLOCK;
+    return -1;
 }
 
 static void rm_tree(const char *p, int keep_top)
@@ -371,32 +390,59 @@ static void reap(void)
 static void teardown(void)
 {
     lg("ending the session");
-    /* the services, newest first */
-    for (int i = nsvc - 1; i >= 0; i--)
-        if (svc[i].pid > 0 && kill(svc[i].pid, 0) == 0) kill(-svc[i].pid, SIGTERM), kill(svc[i].pid, SIGTERM);
-    /* every process of the session */
-    gvx_pid_signal_all(pid_dir, SIGTERM);
-    for (int i = 0; i < 50; i++) {
-        reap();
-        int left = gvx_pid_signal_all(pid_dir, 0);
-        for (int k = 0; k < nsvc; k++) if (svc[k].pid > 0 && kill(svc[k].pid, 0) == 0) left++;
-        if (!left) break;
-        usleep(100000);
-    }
-    /* what ignores SIGTERM (xnsstart, the File Service's p10.v5) */
-    for (int round = 0; round < 20; round++) {
-        int n = gvx_pid_signal_all(pid_dir, SIGKILL);
-        for (int k = 0; k < nsvc; k++)
-            if (svc[k].pid > 0 && kill(svc[k].pid, 0) == 0) { kill(-svc[k].pid, SIGKILL); kill(svc[k].pid, SIGKILL); n++; }
-        reap();
-        if (!n) break;
-        usleep(100000);
-    }
+    /* the services (their process groups) and every registered process: SIGTERM, five
+       seconds, then SIGKILL for what ignores it (xnsstart, the File Service's p10.v5) */
+    pid_t groups[MAXSVC];
+    int ng = 0;
+    for (int i = 0; i < nsvc; i++) if (svc[i].pid > 0) groups[ng++] = svc[i].pid;
+    int left = gvx_pid_end_all(pid_dir, groups, ng, 5000, reap);
+    if (left) lg("%d processes of the session would not end", left);
     reap();
     kill_ipc();
     wipe_run();
     gvx_layout_mkdirs(&L);
     lg("session cleaned up");
+}
+
+/* the watchdog: a process of its own (own session) holding the read end of a pipe whose
+   write end only the supervisor has.  End of file means the supervisor is gone; if it went
+   without cleaning up (killed), the watchdog ends the session in its place.  It shares the
+   session lock, so no new session starts before that is done. */
+static int watchdog_fd = -1;
+static int write_host(const char *path, const char *text, mode_t mode);
+static void start_watchdog(void)
+{
+    int p[2];
+    if (pipe(p) < 0) die("pipe: %s", strerror(errno));
+    fflush(NULL);
+    pid_t w = fork();
+    if (w < 0) die("fork: %s", strerror(errno));
+    if (w == 0) {
+        close(p[1]);
+        setsid();
+        signal(SIGINT, SIG_IGN); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
+        signal(SIGTERM, SIG_DFL); signal(SIGCHLD, SIG_DFL);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
+        char c;
+        for (;;) {
+            ssize_t r = read(p[0], &c, 1);
+            if (r == 0 || (r < 0 && errno != EINTR)) break;
+        }
+        supervisor = 0;
+        if (run_is_stale()) {
+            lg("watchdog: the supervisor ended without cleaning up");
+            teardown();
+        }
+        _exit(0);
+    }
+    close(p[0]);
+    fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    watchdog_fd = p[1];
+    char wp[VFS_PATH_MAX], t[32];
+    snprintf(t, sizeof t, "%d\n", (int)w);
+    write_host(P(wp, sizeof wp, L.run, "watchdog"), t, 0644);
+    lg("watchdog %d", (int)w);
 }
 
 /* ------------------------------------------------------------------ generated files */
@@ -767,6 +813,14 @@ static void start_xns(struct vfs *v)
                   sv("-f"), sv("/opt/XSoft/Comm/misc/tihelper.strings"), NULL};
     svc_add("tihelper", guest("xnsup.log", "/", "/opt/XSoft/Comm/bin/tihelper", th, NULL), 0);
     for (int i = 0; i < 20 && !stop_requested; i++) usleep(100000);
+    {   /* tihelper puts itself in the background (its first process exits, with a status
+           that means nothing); a signal means it crashed */
+        int st;
+        pid_t r = waitpid(svc[nsvc - 1].pid, &st, WNOHANG);
+        if (r == svc[nsvc - 1].pid) gvx_pid_unregister(pid_dir, r);
+        if (r < 0 || (r > 0 && WIFSIGNALED(st)))
+            die("tihelper did not start (%s %d; see logs/xnsup.log)", r < 0 ? "error" : "signal", r < 0 ? errno : WTERMSIG(st));
+    }
     say("XNS: xnsstart and tihelper started (domain %s, organization %s)", C.domain, C.organization);
     (void)v;
 }
@@ -869,6 +923,48 @@ static int gvx_running(pid_t init)
     return n;
 }
 
+/* has a process ended (gone, or a zombie its parent has not collected yet) */
+static int proc_ended(pid_t pid)
+{
+    if (kill(pid, 0) < 0 && errno == ESRCH) return 1;
+#ifdef __linux__
+    char p[64], b[512];
+    snprintf(p, sizeof p, "/proc/%d/stat", (int)pid);
+    FILE *f = fopen(p, "r");
+    if (!f) return 1;
+    size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    b[n] = 0;
+    const char *e = strrchr(b, ')');
+    return e && e[1] == ' ' && e[2] == 'Z';
+#elif defined(__APPLE__)
+    struct kinfo_proc kp;
+    size_t len = sizeof kp;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) < 0 || len == 0) return 1;
+    return kp.kp_proc.p_stat == SZOMB;
+#else
+    return 0;
+#endif
+}
+
+/* GlobalView proper is XWSScript running GVXPackage (the port's XWSScript notes its process
+   id in misc/XWSScript.pid).  When it has ended for a few seconds and no new one started,
+   GlobalView is over, even if processes of it are left (GVXPackage killed: its other PCR
+   processes and gvx.initiator stay) */
+static int gvx_main_ended(void)
+{
+    static int gone_for;
+    char p[VFS_PATH_MAX], b[32] = "";
+    FILE *f = fopen(P(p, sizeof p, L.run, "misc/XWSScript.pid"), "r");
+    if (!f) return 0;
+    if (!fgets(b, sizeof b, f)) b[0] = 0;
+    fclose(f);
+    pid_t pid = (pid_t)atoi(b);
+    if (pid <= 0 || !proc_ended(pid)) { gone_for = 0; return 0; }
+    return ++gone_for >= 5;
+}
+
 /* the environment Xerox's scripts expect */
 static void startgvx_env(const char *gvxdpy, const char *hostdpy)
 {
@@ -888,10 +984,15 @@ static void startgvx_env(const char *gvxdpy, const char *hostdpy)
    -fileservice, -services ...): startgvx with those arguments, on the running session's
    display when there is one; -cleanup ends the session (gvxctl stop) */
 static int cmd_stop(int argc, char **argv);
+static int cmd_fileservice(void);
+static int cmd_services(int argc, char **argv);
 static int startgvx_action(int argc, char **argv)
 {
-    for (int i = 0; i < argc; i++)
+    for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "-cleanup")) return cmd_stop(0, NULL);
+        if (!strcmp(argv[i], "-fileservice")) return cmd_fileservice();
+        if (!strcmp(argv[i], "-services")) return cmd_services(argc - i - 1, argv + i + 1);
+    }
     setup_layout();
     P(pid_dir, sizeof pid_dir, L.run, "pids");
     session_env();
@@ -946,12 +1047,23 @@ static int cmd_start(int argc, char **argv)
     }
     if (*C.display) dpy = dpy && *dpy ? dpy : C.display;
     if (!dpy || !*dpy) die("no X display (set DISPLAY or --display)");
+    /* what would make the start fail half-way: checked before anything runs */
+    if (!display_up(dpy)) die("cannot open the X display %s", dpy);
+    if (C.sds) {
+        char vs[VFS_PATH_MAX];
+        struct stat vst;
+        snprintf(vs, sizeof vs, "%s/variants/sds", L.release);
+        if (stat(vs, &vst) < 0 || !S_ISDIR(vst.st_mode))
+            die("the configuration says sds = true, but release %s has no variants/sds", release_id);
+    }
     /* session.json: who supervises */
     char p[VFS_PATH_MAX], t[1024];
     snprintf(t, sizeof t, "{\"supervisor\": %d, \"release\": \"%s\", \"sds\": %s, \"display\": \"%s\"}\n",
              (int)getpid(), release_id, C.sds ? "true" : "false", dpy);
     write_host(P(p, sizeof p, L.run, "session.json"), t, 0644);
     gvx_pid_register(pid_dir, getpid());
+    supervisor = getpid();
+    start_watchdog();
 #ifdef __linux__
     prctl(PR_SET_CHILD_SUBREAPER, 1);
 #endif
@@ -987,31 +1099,161 @@ static int cmd_start(int argc, char **argv)
         svc_add("startgvx", init, 1);
         say("GlobalView started on %s", gvx_display);
     }
-    /* wait for the end: startgvx returns once GlobalView is on its way (gvx.initiator goes
-       on in the background); the session lasts while a process of startgvx's group, or of
-       a session started from it, is alive */
-    int status = 0;
+    /* wait for the end: startgvx returns once GlobalView is on its way (or stays, waiting
+       for gvx.initiator); the session lasts while a process of GlobalView (not one of the
+       services) is alive, and ends when XWSScript, GlobalView proper, has ended */
+    int status = 0, init_done = 0;
     while (!stop_requested && init > 0) {
         int st;
-        pid_t r = waitpid(-1, &st, 0);
-        if (r == init) { status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); lg("startgvx ended (%d)", status); break; }
-        if (r > 0) gvx_pid_unregister(pid_dir, r);
-        if (r < 0 && errno == ECHILD) break;
-    }
-    if (init > 0 && !stop_requested && status == 0) {
-        while (!stop_requested && gvx_running(init)) {
-            int st;
-            pid_t r = waitpid(-1, &st, WNOHANG);
-            if (r > 0) { gvx_pid_unregister(pid_dir, r); continue; }
-            sleep(1);
+        pid_t r;
+        while ((r = waitpid(-1, &st, WNOHANG)) > 0) {
+            if (r == init) {
+                init_done = 1;
+                status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+                lg("startgvx ended (%d)", status);
+            }
+            gvx_pid_unregister(pid_dir, r);
         }
-        lg("GlobalView ended");
+        if (init_done && (status != 0 || !gvx_running(init))) break;
+        if (gvx_main_ended()) { lg("XWSScript ended"); break; }
+        sleep(1);
     }
+    if (init > 0 && !stop_requested) lg("GlobalView ended");
     if (stop_requested) say("stop requested (signal %d)", (int)stop_requested);
     teardown();
     vfs_free(v);
     say("session ended");
     return status;
+}
+
+/* ------------------------------------------------------------------ fileservice, services */
+/* a guest program in the foreground, on this terminal: its exit status */
+static int guest_fg(const char *cwd, const char *path, char **argv)
+{
+    static struct gexec g;
+    g.path = path; g.argv = argv; g.envp = NULL;
+    setenv("GVX_CWD", cwd, 1);
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0) die("fork: %s", strerror(errno));
+    if (pid == 0) {
+        signal(SIGINT, SIG_DFL); signal(SIGQUIT, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_DFL);
+        if (logf) { fclose(logf); logf = NULL; }
+        gvx_pid_register(pid_dir, getpid());
+        run_guest(&g);
+    }
+    unsetenv("GVX_CWD");
+    /* the terminal's ^C is the program's */
+    struct sigaction ign = {0}, oint, oquit;
+    ign.sa_handler = SIG_IGN;
+    sigaction(SIGINT, &ign, &oint);
+    sigaction(SIGQUIT, &ign, &oquit);
+    int st = 0, killed = 0;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) { st = 0; break; }
+        if (stop_requested && !killed) { kill(pid, SIGTERM); killed = 1; }
+    }
+    sigaction(SIGINT, &oint, NULL);
+    sigaction(SIGQUIT, &oquit, NULL);
+    gvx_pid_unregister(pid_dir, pid);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+}
+
+/* the start of a session of gvxctl's own (no GlobalView): lock taken, run/ fresh */
+static void begin_session(const char *what)
+{
+    P(pid_dir, sizeof pid_dir, L.run, "pids");
+    if (run_is_stale()) {
+        say("the last session did not end cleanly: cleaning up");
+        teardown();
+    }
+    wipe_run();
+    if (gvx_layout_mkdirs(&L) < 0) die("%s: %s", L.run, strerror(errno));
+    char p[VFS_PATH_MAX], t[1024];
+    snprintf(t, sizeof t, "{\"supervisor\": %d, \"release\": \"%s\", \"sds\": %s, \"display\": \"\"}\n",
+             (int)getpid(), release_id, C.sds ? "true" : "false");
+    write_host(P(p, sizeof p, L.run, "session.json"), t, 0644);
+    gvx_pid_register(pid_dir, getpid());
+    supervisor = getpid();
+    start_watchdog();
+#ifdef __linux__
+    prctl(PR_SET_CHILD_SUBREAPER, 1);
+#endif
+    struct sigaction sa = {0};
+    sa.sa_handler = on_signal;
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    lg("starting release %s (%s): %s", release_id, C.sds ? "sds" : "nosds", what);
+}
+
+/* gvxctl fileservice: 58adm, the XNS File Service's administration, as the xnsadm account
+   gets it on Solaris.  Without a running session the network services are started for it
+   (headless) and stopped again when it ends. */
+static int cmd_fileservice(void)
+{
+    setup_layout();
+    P(pid_dir, sizeof pid_dir, L.run, "pids");
+    int own = take_lock(0) == 0;
+    if (!own && errno != EWOULDBLOCK) die("%s/session.lock: %s", L.run, strerror(errno));
+    session_env();
+    struct vfs *v = gvx_layout_vfs(&L, getuid(), getgid());
+    if (!v) die("cannot open the view of %s: %s", L.index, strerror(errno));
+    struct vfs_stat st;
+    if (vfs_stat(v, "/scsx/bs5800/bin/58adm", &st) < 0) die("the XNS File Service is not installed (sds = false)");
+    if (own) {
+        if (C.standalone) die("standalone = true: the File Service needs the network services");
+        begin_session("File Service administration");
+        first_start(v);
+        gen_files(v);
+        start_xns(v);
+        if (!stop_requested) start_sds(v);
+    }
+    char lp[VFS_PATH_MAX];
+    setenv("HOME", "/scsx/bs5800", 1);
+    setenv("USER", "xnsadm", 1);
+    setenv("LOGNAME", "xnsadm", 1);
+    if (!getenv("TERM")) setenv("TERM", "ansi", 1);
+    setenv("RECURS", "YES", 1);
+    setenv("BS5800_HOME", "/scsx/bs5800", 1);
+    setenv("XNS", "/usr/new/xns", 1);
+    setenv("NLSPATH", "/scsx/bs5800/adm/cmds/ROOT", 1);
+    setenv("BS5800_DEF_DOM", C.domain, 1);
+    setenv("BS5800_DEF_ORG", C.organization, 1);
+    setenv("PATH", "/scsx/bs5800/vcs:/scsx/bs5800/bin:/opt/XSoft/port/bin:/usr/bin:/bin:.", 1);
+    setenv("GVX_VCRED", "580:580:580:580", 1);   /* xnsadm in GlobalView's accounts */
+    setenv("GVX_LOG", P(lp, sizeof lp, L.logs, "fileservice.log"), 1);
+    char *av[] = {sv("58adm"), NULL};
+    int rc = stop_requested ? 1 : guest_fg("/scsx/bs5800", "/scsx/bs5800/bin/58adm", av);
+    unsetenv("GVX_VCRED");
+    if (own) {
+        teardown();
+        say("session ended");
+    }
+    vfs_free(v);
+    return rc;
+}
+
+/* gvxctl services [server/service]: setty, the terminal Services Executive of Shared
+   Document Services (Clearinghouse, Mail and Print Service); GlobalView has to be running */
+static int cmd_services(int argc, char **argv)
+{
+    setup_layout();
+    P(pid_dir, sizeof pid_dir, L.run, "pids");
+    if (take_lock(0) == 0) die("no session is running (gvxctl start; the services run in GlobalView)");
+    if (errno != EWOULDBLOCK) die("%s/session.lock: %s", L.run, strerror(errno));
+    session_env();
+    struct vfs *v = gvx_layout_vfs(&L, getuid(), getgid());
+    struct vfs_stat st;
+    if (!v || vfs_stat(v, "/opt/XSoft/SDS/bin/setty", &st) < 0) die("Shared Document Services are not installed (sds = false)");
+    vfs_free(v);
+    char lp[VFS_PATH_MAX];
+    setenv("GVX_LOG", P(lp, sizeof lp, L.logs, "setty.log"), 1);
+    char *av[64];
+    int k = 0;
+    av[k++] = sv("setty");
+    for (int i = 0; i < argc && k < 63; i++) av[k++] = argv[i];
+    av[k] = NULL;
+    return guest_fg("/", "/opt/XSoft/SDS/bin/setty", av);
 }
 
 /* ------------------------------------------------------------------ stop, status */
@@ -1057,8 +1299,11 @@ static int cmd_status(void)
     setup_layout();
     P(pid_dir, sizeof pid_dir, L.run, "pids");
     if (take_lock(0) == 0) {
-        printf("no session is running (release %s, %s)%s\n", release_id, C.sds ? "sds" : "nosds",
-               run_is_stale() ? "; the last one did not end cleanly (gvxctl stop cleans up)" : "");
+        if (run_is_stale()) {
+            say("the last session did not end cleanly: cleaning up");
+            teardown();
+        }
+        printf("no session is running (release %s, %s)\n", release_id, C.sds ? "sds" : "nosds");
         return 3;
     }
     printf("session running: supervisor %d, release %s (%s)\n", supervisor_pid(), release_id, C.sds ? "sds" : "nosds");
@@ -1097,6 +1342,8 @@ static int usage(void)
     fprintf(stderr, "usage: gvxctl start [--display HOST:N] [switches...]\n"
                     "       gvxctl stop [--force]\n"
                     "       gvxctl status\n"
+                    "       gvxctl fileservice\n"
+                    "       gvxctl services [SERVER/SERVICE]\n"
                     "       gvxctl sh [-c CMD | ARGS...]\n"
                     "       gvxctl config default | check\n"
                     "       gvxctl version\n");
@@ -1123,6 +1370,8 @@ int main(int argc, char **argv)
     if (!strcmp(c, "stop")) return cmd_stop(argc - 2, argv + 2);
     if (!strcmp(c, "status")) return cmd_status();
     if (!strcmp(c, "sh")) return cmd_sh(argc - 2, argv + 2);
+    if (!strcmp(c, "fileservice")) return cmd_fileservice();
+    if (!strcmp(c, "services")) return cmd_services(argc - 2, argv + 2);
     if (!strcmp(c, "version")) { printf("gvx-port release %s (install %s)\n", release_id, home); return 0; }
     return usage();
 }

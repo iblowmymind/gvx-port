@@ -352,7 +352,26 @@ window manager (xdotool): first boot (every application of newAppls loaded), log
 stop`, second boot, logon, stop, and then the immutability (the release is as installed)
 and confinement (nothing new in /tmp, /var/tmp, /dev/shm, the home directory outside the
 install, no System V IPC objects left) comparisons.  It takes about half an hour and is
-not part of `make test`; the logon password comes from `GVX_TEST_PASSWORD`.
+not part of `make test`; the logon password comes from `GVX_TEST_PASSWORD`.  On an install
+that booted before: `failed-start.sh` (an X display that cannot be opened, `sds = true`
+without `variants/sds`), `forced-kill.sh supervisor|both|gvxpackage` (kill -9 of gvxctl, of
+gvxctl and its watchdog, of GVXPackage: nothing of the session is left within 15 s) and
+`sds.sh` (fixval's stamp, px2.v2, `gvxctl fileservice` with and without a session).
+
+## Session supervision
+
+`gvxctl start` is the supervisor: it takes `run/session.lock`, forks a watchdog (its own
+session; it holds the read end of a pipe only the supervisor writes to, and the lock), starts
+the services as its children and on Linux is the child subreaper.  Every process of the
+session is in `run/pids` (the runtime registers guest processes, gvxctl its services).
+The session ends when startgvx failed, when no process of GlobalView is left, when XWSScript
+(GlobalView proper, which notes its pid in `misc/XWSScript.pid`) has ended, on `gvxctl
+stop` or a signal.  Teardown: SIGTERM to the services' process groups and every registered
+process, five seconds, SIGKILL for the rest, the semaphores of `run/ipc.list` removed,
+`run/` emptied.  If the supervisor is killed the watchdog does the teardown; if both are,
+the next `gvxctl start`, `stop` or `status` finds the stale `run/` and does it.  A step of
+the start that fails (xnskernel, tihelper, x8proxy) tears down what was started and exits
+non-zero; the display and the SDS variant are checked before anything starts.
 
 ## Online help (Dec 5)
 The GVX Online Help button (a CUSP button: `EXECUTE UNIX '/online/online'`) runs the
