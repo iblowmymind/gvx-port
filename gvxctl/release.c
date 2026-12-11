@@ -146,6 +146,9 @@ static int copy_tree(const char *src, const char *dst)
         if (l < 0) return err("%s: %s", src, strerror(errno)), -1;
         t[l] = 0;
         if (symlink(t, dst) < 0) return err("%s: %s", dst, strerror(errno)), -1;
+        /* the link's own time too: nothing of a release is newer than the release */
+        struct timeval lt[2] = {{st.st_atime, 0}, {st.st_mtime, 0}};
+        lutimes(dst, lt);
         return 0;
     }
     if (S_ISDIR(st.st_mode)) {
