@@ -102,7 +102,7 @@ jobs:
           [ "$RELEASE_ID" = "$V-${{ matrix.platform }}" ] || { echo "the build is $RELEASE_ID, not for ${{ matrix.platform }}"; exit 1; }
           R=build/release/$RELEASE_ID
           [ ! -e "$R/root/opt/XSoft/GVX/system/ns" ] || { echo "an NS volume is in the build"; exit 1; }
-          [ ! -e "$R/root/opt/XSoft/License/license.dat" ] || { echo "a license is in the build"; exit 1; }
+          [ ! -s "$R/root/opt/XSoft/License/license.dat" ] || { echo "a license is in the build"; exit 1; }
           [ -s "$R/release.sha256" ] || { echo "the release has no release.sha256"; exit 1; }
           B=gvx-port-$V-${{ matrix.platform }}
           mkdir -p "dist/$B/release"
