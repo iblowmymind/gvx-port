@@ -1683,7 +1683,7 @@ static uint32_t t_waitid(CPU *C)
  * with a 2-digit year after 1999 is reported expired (LM_LONGGONE).  This replacement keeps
  * its semantics (year 0 = permanent, 4-digit years, LM_BADDATE/LM_LONGGONE in
  * lm_cur_job->lm_errno) and windows 2-digit years: 00-69 -> 20xx, 70-99 -> 19xx.
- * sparc2c substitutes it for the guest l_date (see OVERRIDES in sparc2c.py). */
+ * The translator substitutes it for the guest l_date (see OVERRIDES in translator/sparc2c.c). */
 static uint32_t guest_sym(const char *n)
 {
     extern const uint32_t rt_nsym;
