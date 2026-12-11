@@ -1,5 +1,6 @@
 # CI: every push and pull request.  The full build (build.sh --no-install) and the unit
-# tests on Linux x86-64, macOS arm64 and macOS x86-64.
+# tests on Linux x86-64, macOS arm64 and macOS x86-64; on Linux also a first boot of the
+# release with GVX_CACHE_STRICT=1 (no translation at run time) up to the logon sheet.
 #
 # Caches: the GlobalView CD images (key: their pinned sha256 list), and ccache per OS and
 # architecture (the settings release.yml uses: compiler checked by content, no directory
@@ -83,6 +84,17 @@ jobs:
           ./build.sh --no-install \
             --cd21 media/600E68551_GVX_Ver_2.1_SDS_Ver_14.0.iso.gz --cd233 media/GVX_2.3.3_19990422.iso.gz
 
+      - name: Strict-cache boot (the release boots with no translation at run time)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -yq xvfb xdotool twm xfonts-75dpi xfonts-100dpi
+          Xvfb :5 -screen 0 1600x1200x24 -nolisten tcp &
+          export DISPLAY=:5 GVX_HOME="$RUNNER_TEMP/gvx" GVX_CACHE_STRICT=1 GVX_TEST_WORK="$RUNNER_TEMP/session"
+          until xdpyinfo >/dev/null 2>&1; do sleep 1; done
+          build/install.sh --yes --prefix "$GVX_HOME" --bin "$GVX_HOME/bin"
+          tests/session/boot.sh first
+          tests/session/stop.sh
+
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
@@ -95,4 +107,6 @@ jobs:
           path: |
             build/.work/build/*.out
             build/.work/build/*.log
+            ${{ runner.temp }}/gvx/logs
+            ${{ runner.temp }}/session
           if-no-files-found: ignore
