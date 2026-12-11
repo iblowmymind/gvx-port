@@ -548,9 +548,9 @@ static void fd_clear(int fd) { if (fd >= 0 && fd < MAXFD) { fd_is_pipe[fd] = 0; 
 
 /* The Sun parallel port (/dev/bpp0, /dev/ecpp0) that GlobalView's Local Printing drives
    (the HP LaserJet print manager writes PCL to it): the virtual printer.  Output goes to
-   the FIFO that tools/gvx-printd.py reads ($GVX_PRINTER_DEV, default the session's
+   the FIFO that gvxprintd reads ($GVX_PRINTER_DEV, default the session's
    run/printer/bpp0); when no daemon is listening, to a spool file next to it, which
-   gvx-printd renders when it starts.  The port's ioctls answer as a ready printer. */
+   gvxprintd renders when it starts.  The port's ioctls answer as a ready printer. */
 static int is_printer_port(const char *p)
 {
     return !strcmp(p, "/dev/bpp0") || !strcmp(p, "/dev/ecpp0") || !strcmp(p, "/dev/printers/0");
@@ -572,7 +572,7 @@ static int open_printer(void)
         char sp[4200];
         snprintf(sp, sizeof sp, "%s/spool-%ld-%d.pcl", dir, (long)time(NULL), (int)getpid());
         fd = open(sp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        rt_log("printer: no gvx-printd on %s; spooling to %s", def, sp);
+        rt_log("printer: no gvxprintd on %s; spooling to %s", def, sp);
     }
     if (fd >= 0 && fd < MAXFD) fd_is_printer[fd] = 1;
     return fd;

@@ -67,7 +67,7 @@ static inline const char *lf_native(void)
 
 /* the command names the fixture links to gvsh */
 static const char *const lf_cmds[] = {"sh", "ksh", "cat", "ls", "pwd", "awk", "nawk", "echo", "line", "uname", "sed",
-                                      "grep", "date", "cp", "rm", "mkdir", "test", "ps", "cut", "true", "head", "wc", NULL};
+                                      "grep", "date", "cp", "rm", "mkdir", "test", "ps", "cut", "true", "head", "wc", "lp", NULL};
 
 static inline void lf_link(struct lfix *f, const char *target, const char *rel)
 {

@@ -23,8 +23,9 @@ LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
          $(OUT)/tests/test_pidreg $(OUT)/tests/test_rtfs \
          $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh $(OUT)/tests/test_nethub \
-         $(OUT)/tests/test_gvxtranslate
-PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh $(OUT)/bin/nethub $(OUT)/bin/gvxtranslate
+         $(OUT)/tests/test_gvxtranslate $(OUT)/tests/test_printd
+PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh $(OUT)/bin/nethub $(OUT)/bin/gvxtranslate \
+         $(OUT)/bin/gvxprintd
 
 # gvxctl: the session supervisor
 GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
@@ -86,6 +87,17 @@ $(OUT)/bin/gvxtranslate: $(GVXT_SRC) $(GVXT_HDR) vfs/exec.h
 $(OUT)/tests/test_gvxtranslate: tests/unit/test_gvxtranslate.c translator/sparc2c.c $(GVXT_HDR) tests/unit/harness.h $(OUT)/bin/gvxtranslate
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -Itranslator $(CFLAGS) $(WFLAGS) -DGVXTRANSLATE_BIN='"$(OUT)/bin/gvxtranslate"' -o $@ $< translator/sparc2c.c
+
+# gvxprintd: the virtual LaserJet (PCL to PDF) and UNIX Printing's lp
+PRINTD_SRC := printd/gvxprintd.c printd/pcl.c printd/psfont.c
+PRINTD_HDR := printd/pcl.h printd/psfont.h
+$(OUT)/bin/gvxprintd: $(PRINTD_SRC) $(PRINTD_HDR) $(LIBVFS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Iprintd $(CFLAGS) $(WFLAGS) -o $@ $(PRINTD_SRC) $(LIBVFS) -lpthread -lm
+
+$(OUT)/tests/test_printd: tests/unit/test_printd.c printd/pcl.c printd/psfont.c $(PRINTD_HDR) tests/unit/harness.h $(OUT)/bin/gvxprintd
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Iprintd $(CFLAGS) $(WFLAGS) -DGVXPRINTD_BIN='"$(OUT)/bin/gvxprintd"' -o $@ $< printd/pcl.c printd/psfont.c -lm
 
 # nethub: the virtual Ethernet segment between installs
 $(OUT)/bin/nethub: nethub/nethub.c

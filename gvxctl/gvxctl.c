@@ -557,18 +557,12 @@ static void gen_timezone(struct vfs *v)
 /* UNIX Printing's printers: /etc/lp/printers/<name>/ and lpsched's status file */
 static void gen_printers(void)
 {
-    char names[64][64];
+    char names[2][64];
     int n = 0;
     snprintf(names[n++], 64, "GlobalView_PDF");
-    FILE *p = popen("lpstat -e 2>/dev/null", "r");
-    char line[256];
-    while (p && fgets(line, sizeof line, p) && n < 64) {
-        line[strcspn(line, " \t\r\n")] = 0;
-        if (!*line || strchr(line, '/') || line[0] == '.' || !strcmp(line, "GlobalView_PDF")) continue;
-        snprintf(names[n++], 64, "%s", line);
-    }
-    if (p) pclose(p);
-    char path[VFS_PATH_MAX], text[512], pst[64 * 96] = "";
+    if (*C.printer && strcmp(C.printer, "GlobalView_PDF") && !strchr(C.printer, '/') && C.printer[0] != '.')
+        snprintf(names[n++], 64, "%s", C.printer);
+    char path[VFS_PATH_MAX], text[512], pst[2 * 96] = "";
     size_t o = 0;
     for (int i = 0; i < n; i++) {
         char rel[200];
@@ -991,18 +985,17 @@ static void start_sds(struct vfs *v)
 
 static void start_printer(void)
 {
-    char dev[VFS_PATH_MAX], tool[VFS_PATH_MAX], jobs[VFS_PATH_MAX];
+    char dev[VFS_PATH_MAX], tool[VFS_PATH_MAX], jobs[VFS_PATH_MAX], out[VFS_PATH_MAX];
     P(dev, sizeof dev, L.run, "printer/bpp0");
     P(jobs, sizeof jobs, L.run, "printer/jobs");
+    P(out, sizeof out, L.data, "port-services/print-jobs");
     mkdir(P(tool, sizeof tool, L.run, "printer"), 0700);
     mkdir(jobs, 0700);
     if (mkfifo(dev, 0600) < 0 && errno != EEXIST) { lg("%s: %s", dev, strerror(errno)); return; }
-    snprintf(tool, sizeof tool, "%s/tools/gvx-printd.py", services);
-    if (!file_exists_host(tool) || !on_path("python3")) return;
-    setenv("GVX_SUPERVISED", "1", 1);
-    char *av[] = {sv("python3"), sv("-B"), tool, sv("--dev"), dev, NULL};
-    svc_add("printd", host("printd.log", "python3", av), 1);
-    unsetenv("GVX_SUPERVISED");
+    snprintf(tool, sizeof tool, "%s/bin/gvxprintd", services);
+    if (!file_exists_host(tool)) { lg("%s is missing: no virtual printer", tool); return; }
+    char *av[] = {sv("gvxprintd"), sv("serve"), sv("--dev"), dev, sv("--out"), out, NULL};
+    svc_add("printd", host("printd.log", tool, av), 1);
 }
 
 /* is a process of GlobalView still running: a process of the session that is not one of

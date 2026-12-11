@@ -88,7 +88,7 @@ mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_s
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
     { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/tools \
-        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/nethub "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
+        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/nethub "$REPO"/printd "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
         -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
 }
 # a compiler cache, if one is installed (GVX_CC_LAUNCHER= turns it off)
@@ -222,7 +222,8 @@ if ! port_done; then
 fi
 # the port's own programs (make rebuilds what changed)
 cp "$BUILD/tools/test.o" "$STAGE/port-services/bin/xist-timestamp"
-cp "$BUILD/make/bin/gvxtranslate" "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$BUILD/make/bin/nethub" "$STAGE/port-services/bin/"
+cp "$BUILD/make/bin/gvxtranslate" "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$BUILD/make/bin/nethub" \
+   "$BUILD/make/bin/gvxprintd" "$STAGE/port-services/bin/"
 [ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
     $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
 # the Solaris static-library members PCR's symbol search needs (tools/mksunlib.py)
@@ -333,12 +334,10 @@ else
     # the native twins
     mkdir -p "$REL/port-root/.gvx-native"
     (cd "$STAGE/native" && tar cf - .) | (cd "$REL/port-root/.gvx-native" && tar xpf -)
-    # port-services: gvxctl, xnskernel, x8proxy, the virtual printer and LP
-    # tools, and the translator with the runtime for what is translated at run time
+    # port-services: gvxctl, xnskernel, x8proxy, gvxprintd (the virtual printer and lp), and
+    # the translator with the runtime for what is translated at run time
     (cd "$STAGE" && tar cf - port-services native-cache) | (cd "$REL" && tar xpf -)
     PS=$REL/port-services
-    mkdir -p "$PS/tools"
-    cp "$REPO/tools/gvx-printd.py" "$REPO/tools/pcl2pdf.py" "$REPO/tools/gvx-lp.py" "$PS/tools/"
     # the run-time fallback: gvxtranslate (in bin/), the runtime's headers and its objects
     # (compiled once by the port stage), linked with what it translates
     mkdir -p "$PS/runtime" "$PS/vfs" "$PS/rtobj"

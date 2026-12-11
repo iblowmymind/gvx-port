@@ -791,7 +791,7 @@ class Installer:
 # Mutually exclusive choices in the XIST GUI: a workstation (and a GVDS print
 # server) drives exactly one local printer engine.  We keep the HP LaserJet III
 # (PCL5) engine because its output can be fed to any modern PCL/CUPS printer and is what
-# the virtual printer (tools/gvx-printd.py) renders to PDF.  --printer picks another engine
+# the virtual printer (gvxprintd) renders to PDF.  --printer picks another engine
 # of the PCL family (4213_Laser_Jet_IIID, HP_Laser_Jet_IIISi, ...); SparcPrinter (/dev/lpvi),
 # XES_Printer and Newsprinter_20 speak other protocols the virtual printer does not render.
 CHOSEN_PRINTER = 'HP_Laser_Jet_III'
@@ -885,7 +885,7 @@ def main():
 
     if a.stage in ('all', '21'):
         # the Xerox Type 1 printer fonts of the 2.1 CD (PostScriptPrinterFonts, beside
-        # installdir.Solaris), which tools/gvx-lp.py embeds in UNIX Printing jobs
+        # installdir.Solaris), which gvxprintd lp embeds in UNIX Printing jobs
         psf = os.path.join(os.path.dirname(os.path.abspath(a.cd21)), 'PostScriptPrinterFonts')
         if os.path.isdir(psf):
             dst = os.path.join(a.root, 'opt/XSoft/GVX/psfonts')
