@@ -89,7 +89,7 @@ mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_s
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
     { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/tools \
-        "$REPO"/gvxctl "$REPO"/bridge "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
+        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/bridge "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
         -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
 }
 # a compiler cache, if one is installed (GVX_CC_LAUNCHER= turns it off)
@@ -221,7 +221,7 @@ fi
 # the port's own programs (make rebuilds what changed)
 cp "$BUILD/tools/test.o" "$STAGE/port-services/bin/xist-timestamp"
 make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null
-cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvxapplets" "$STAGE/port-services/bin/"
+cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$STAGE/port-services/bin/"
 cp "$BUILD/make/lib/gvxbridge.so" "$STAGE/port-services/lib/"
 [ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
     $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
@@ -324,10 +324,13 @@ else
         "$REPO/tools/hostcc.py" "$PS/tools/"
     cp -R "$REPO/translator" "$REPO/runtime" "$REPO/vfs" "$PS/"
     find "$PS" -name __pycache__ -type d -prune -exec rm -rf {} +
-    # the Solaris commands the port answers (gvxapplets), under their guest names
+    # gvsh, and the Solaris commands it answers under their guest names (symbolic links)
+    mkdir -p "$REL/port-root/opt/XSoft/port/bin"
+    mv "$PS/bin/gvsh" "$REL/port-root/opt/XSoft/port/bin/gvsh"
     for c in usr/sbin/swap usr/sbin/psrinfo usr/sbin/autopush usr/bin/lp usr/bin/lpstat usr/bin/cancel \
              opt/XSoft/port/bin/ipcs; do
-        mkdir -p "$REL/port-root/$(dirname "$c")"; cp "$PS/bin/gvxapplets" "$REL/port-root/$c"
+        mkdir -p "$REL/port-root/$(dirname "$c")"
+        ln -sf "$(echo "$(dirname "$c")" | sed 's|[^/]*|..|g')/opt/XSoft/port/bin/gvsh" "$REL/port-root/$c"
     done
     # what the guest sees (owners, modes with the setuid bits, classes, the twins) is in the
     # attributes and the indexes; the files on disk belong to whoever installs them

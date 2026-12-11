@@ -388,10 +388,19 @@ above port-root): `/etc/passwd`, `/etc/group`, `/etc/mnttab`, the boot switches
 the UNIX Printing printers, and `/opt/XSoft/Comm/bin/xnsup` (an sh script that only states
 the XNS settings; gvxctl starts xnsstart and tihelper itself).
 
-The Solaris commands GlobalView's scripts run (`swap`, `psrinfo`, `autopush`, `ipcs`, `lp`,
-`lpstat`, `cancel`) are one C program, `gvxapplets`, copied into port-root under each name
-(gvsh takes them over later).  No shell script of the port runs during a session; Xerox's
-own scripts (startgvx, XWSScript, ...) still run under the host shell through the bridge.
+gvsh (`gvsh/`) is one C program: dash 0.5.12 as `sh`, commands from toybox 0.8.15
+(`gvsh/vendor`, each with a VENDOR file and SHA256SUMS that `make test` checks) and the
+Solaris commands the port answers itself (`swap`, `psrinfo`, `autopush`, `ipcs`, `ipcrm`,
+`uname`, `ps`, `date`, `banner`, `line`, `ifconfig`, `mount`, `lp`, ...).  It is compiled
+with `vfs/redirect.h`, whose macros send every file, directory, exec and account call to
+`vfs/redirect.c`: in a session (GVX_SESSION) they act on the guest's view, outside one on
+the host's files.  `tests/gvsh/check-redirect.sh` fails the build's tests when a vendored
+object still calls one of those C library functions directly.  dash's `cd` is a special
+built-in, as in the Bourne shell: its failure ends a non-interactive shell.  gvsh is in
+port-root as `/opt/XSoft/port/bin/gvsh`; the command paths are symbolic links to it, and it
+runs the command its name (argv[0]) names.  No shell script of the port runs during a
+session; Xerox's own scripts (startgvx, XWSScript, ...) still run under the host shell
+through the bridge.
 
 Environment variables: `tests/check-env.sh` (part of `make test`) lists every `GVX_` name
 the sources use, in groups, and fails on an unlisted one.  Set by the user: `GVX_HOME`,

@@ -1,0 +1,11 @@
+name:     toybox
+version:  0.8.15
+origin:   https://landley.net/toybox/downloads/toybox-0.8.15.tar.gz
+sha256:   44e2bab43dfe2c171743297631ce558c6d9ed38b87a66fd751cef617574b375e  (the release tarball)
+          its files kept here are identical to those of Debian's toybox_0.8.15+dfsg.orig.tar.xz
+licence:  0BSD, see LICENSE
+kept:     LICENSE, main.c, toys.h, lib/ and the commands gvsh uses from toys/posix and
+          toys/pending, unchanged; SHA256SUMS lists them (tests/gvsh/check-vendor.sh compares)
+build:    gvsh/gvsh.mk; kconfig's output for gvsh/toybox-gen/mini.config is in
+          gvsh/toybox-gen/generated (gvsh/toybox-gen/regenerate.sh); the sed scripts in
+          gvsh/patches change a function's address taken into direct calls, on a copy

@@ -1,0 +1,11 @@
+name:     dash
+version:  0.5.12
+origin:   http://gondor.apana.org.au/~herbert/dash/files/dash-0.5.12.tar.gz
+sha256:   6a474ac46e8b0b32916c4c60df694c82058d3297d8b385b74508030ca4a8f28a  (the release tarball)
+          the same tarball is Debian's dash_0.5.12.orig.tar.gz
+licence:  BSD (3-clause), see COPYING; src/mksignames.c, a build-time generator not linked
+          into the shell (its output table is), is GPL-2.0-or-later, as COPYING says
+kept:     COPYING and the files of src/ the shell is built from, unchanged; SHA256SUMS lists them
+          (tests/gvsh/check-vendor.sh compares)
+build:    gvsh/gvsh.mk; configure's results are in gvsh/dash-config.h, and
+          gvsh/dash-builtins.def.in is src/builtins.def.in with cd a special built-in

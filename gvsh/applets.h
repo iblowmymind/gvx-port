@@ -1,0 +1,44 @@
+/* applets.h - the output formats of the Solaris commands gvsh answers itself (solaris.c):
+ * swap, psrinfo, ipcs, uname, ps, banner, ifconfig.  They are functions of their input,
+ * for the unit tests (tests/unit/test_applets.c). */
+#ifndef GVX_APPLETS_H
+#define GVX_APPLETS_H
+#include <stddef.h>
+
+/* swap -s / swap -l from the text of /proc/meminfo; Solaris' formats.  The available
+   figure stays below 2 GB (GlobalView takes a larger one for none).  Returns the length
+   written, or -1 (no figures in the text). */
+int applet_swap_linux(const char *meminfo, int list, char *out, size_t n);
+/* the same from macOS' figures (KB): physical memory, reclaimable memory, swap total/free */
+int applet_swap_figures(long mem_total, long mem_avail, long swap_total, long swap_free, int list, char *out, size_t n);
+/* psrinfo: n processors on-line */
+int applet_psrinfo(int n, char *out, size_t size);
+/* ipcs: Solaris' format ("T ID KEY MODE OWNER GROUP ...", as XWSScript reads it) from the
+   text of /proc/sysvipc/shm and /proc/sysvipc/sem; name(uid or gid, is_group) gives the
+   owner's names (NULL: numbers) */
+int applet_ipcs_linux(const char *shm, const char *sem, const char *(*name)(long id, int group), const char *date,
+                      char *out, size_t n);
+/* uname: the answers of Solaris 2.6 on an Ultra 1 for the option letters in opts ("a",
+   "snrvmpi", "" = "s"); nodename is the host's */
+int applet_uname(const char *opts, const char *nodename, char *out, size_t n);
+
+/* ps: Solaris' columns.  full: -f (UID PID PPID C STIME TTY TIME CMD), else PID TTY TIME
+   CMD.  The header, then one line per process. */
+struct applet_proc {
+    long pid, ppid;
+    const char *user;           /* owner's name */
+    const char *tty;            /* "?" when none */
+    long cpu_s;                 /* CPU time, seconds */
+    long start;                 /* start time (seconds since the epoch) */
+    const char *comm;           /* command name (no -f) */
+    const char *args;           /* command line (-f) */
+};
+int applet_ps_header(int full, char *out, size_t n);
+int applet_ps_line(int full, const struct applet_proc *p, long now, char *out, size_t n);
+
+/* banner: each argument in large letters (7 lines of '#'), as Solaris' banner prints */
+int applet_banner(const char *text, char *out, size_t n);
+
+/* ifconfig IFACE: the XNS interface le0 is up; any other: -1 (no such interface) */
+int applet_ifconfig(const char *iface, char *out, size_t n);
+#endif

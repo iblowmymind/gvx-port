@@ -1,4 +1,4 @@
-/* test_applets.c - the output of the Solaris commands the port answers (applets/applets.c) */
+/* test_applets.c - the output of the Solaris commands the port answers (gvsh/applets.c) */
 #include "harness.h"
 #include "applets.h"
 #include <string.h>
@@ -54,8 +54,57 @@ TEST(ipcs)
     CHECK(strstr(out, "Semaphores:\n") && !strstr(out, "\ns "));
 }
 
+TEST(uname)
+{
+    applet_uname("a", "vm", out, sizeof out);
+    CHECK_STREQ(out, "SunOS vm 5.6 Generic_105181-05 sun4u sparc SUNW,Ultra-1\n");
+    applet_uname("", "vm", out, sizeof out);
+    CHECK_STREQ(out, "SunOS\n");
+    applet_uname("nrp", "vm", out, sizeof out);
+    CHECK_STREQ(out, "vm 5.6 sparc\n");
+}
+
+TEST(ps)
+{
+    /* XWSScript reads "ps -f | cut -c1-20" for the owner and the process number */
+    applet_ps_header(1, out, sizeof out);
+    CHECK_STREQ(out, "     UID   PID  PPID  C    STIME TTY      TIME CMD\n");
+    struct applet_proc p = {4242, 1, "gv", "?", 75, 1000, "gvx", "/opt/XSoft/GVX/bin/gvx -x"};
+    applet_ps_line(1, &p, 1000 + 60, out, sizeof out);
+    CHECK_EQ(strlen(out) > 20, 1);
+    CHECK(!strncmp(out, "      gv  4242     1  0 ", 24));
+    CHECK(strstr(out, " ?        1:15 /opt/XSoft/GVX/bin/gvx -x\n") != NULL);
+    applet_ps_header(0, out, sizeof out);
+    CHECK_STREQ(out, "   PID TTY      TIME CMD\n");
+    applet_ps_line(0, &p, 1060, out, sizeof out);
+    CHECK_STREQ(out, "  4242 ?        1:15 gvx\n");
+}
+
+TEST(banner)
+{
+    applet_banner("Hi!", out, sizeof out);
+    CHECK_STREQ(out, "#   #   ###     #\n"
+                     "#   #    #      #\n"
+                     "#   #    #      #\n"
+                     "#####    #      #\n"
+                     "#   #    #      #\n"
+                     "#   #    #\n"
+                     "#   #   ###     #\n\n");
+}
+
+TEST(ifconfig)
+{
+    CHECK(applet_ifconfig("le0", out, sizeof out) > 0);
+    CHECK(!strncmp(out, "le0: flags=863<UP,", 18));
+    CHECK_EQ(applet_ifconfig("hme0", out, sizeof out), -1);
+}
+
 int main(void)
 {
+    RUN(uname);
+    RUN(ps);
+    RUN(banner);
+    RUN(ifconfig);
     RUN(swap);
     RUN(psrinfo);
     RUN(ipcs);
