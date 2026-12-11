@@ -72,7 +72,11 @@ void rt_xns_forget(int fd)
 static uint32_t xns_conn_seq;
 static int connect_xnsk(char *key, size_t keylen)
 {
+    /* a stream the guest opens is the guest's descriptor; a control connection
+       (key NULL) is the runtime's own */
+    if (!key) rt_nofile_lift(1);
     int fd = socket(AF_UNIX, XNSK_SOCKTYPE, 0);
+    if (!key) rt_nofile_lift(0);
     if (fd < 0) return -1;
     char mine[96];
     struct timeval tv;
@@ -122,7 +126,9 @@ static int conn_lock(int fd, char kind, int nowait)
     char key[108], path[160];
     if (conn_key(fd, key, sizeof key) < 0) return -1;
     snprintf(path, sizeof path, "/tmp/.gxnl-%u-%08x-%c", (unsigned)getuid(), key_hash(key), kind);
-    int lfd = open(path, O_RDWR | O_CREAT, 0600);
+    rt_nofile_lift(1);
+    int lfd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    rt_nofile_lift(0);
     if (lfd < 0) return -1;
     struct flock fl = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 0, .l_len = 0};
     for (;;) {
