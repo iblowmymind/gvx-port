@@ -948,6 +948,20 @@ static void parse_trace(void)
     if (strstr(tb, ",files,")) rt_trace |= TR_FILES;
     if (strstr(tb, ",windows,")) rt_trace |= TR_WINDOWS;
     if (strstr(tb, ",all,")) rt_trace = ~0u;
+    /* only=PROG:PROG...: trace these programs only (the others of the session stay quiet) */
+    const char *o = strstr(tb, ",only=");
+    if (o) {
+        o += 6;
+        size_t pl = strlen(rt_progname), ol = strcspn(o, ",");
+        int hit = 0;
+        for (const char *p = o; p < o + ol;) {
+            size_t l = strcspn(p, ":,");
+            if (l == pl && !strncmp(p, rt_progname, l)) hit = 1;
+            p += l + (p[l] == ':');
+            if (!l) break;
+        }
+        if (!hit) rt_trace = 0;
+    }
 }
 
 static int g_argc;

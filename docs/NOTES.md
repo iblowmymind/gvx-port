@@ -88,6 +88,8 @@ printer engine (and GVDS print-service engine): **HP LaserJet III** (PCL5).
 * `GVX_PRECALL="fn(args);..."` (+ `GVX_PRECALL_EXIT=1`) - call guest functions before the entry point.
 * `GVX_TRACE=signals` logs every delivery/setcontext with %o0/%sp and armed depth; EFAULTs are always logged.
 * `[debug] trace` in the configuration sets GVX_TRACE for a session; logs are in `<home>/logs`.
+* `GVX_TRACE=...,only=PROG:PROG` traces only the named programs of the session (e.g.
+  `files,only=tihelper:58adm`); the others stay quiet.
 
 ## statvfs on large disks
 
@@ -358,7 +360,8 @@ not part of `make test`; the logon password comes from `GVX_TEST_PASSWORD`.  On 
 that booted before: `failed-start.sh` (an X display that cannot be opened, `sds = true`
 without `variants/sds`), `forced-kill.sh supervisor|both|gvxpackage` (kill -9 of gvxctl, of
 gvxctl and its watchdog, of GVXPackage: nothing of the session is left within 15 s) and
-`sds.sh` (fixval's stamp, px2.v2, `gvxctl fileservice` with and without a session), `no-port-scripts.sh` (no
+`sds.sh` (fixval's stamp, px2.v2, `gvxctl fileservice` with and without a session),
+`filedrawer.sh` (Add and Delete File Drawer with the Clearinghouse administrator as owner), `no-port-scripts.sh` (no
 shell script of the port in the release, none run in a traced boot) and `data-root.sh`
 (what the session wrote into data/root; nothing written into the release).
 
@@ -427,15 +430,24 @@ Install Service runs Xerox's `FS/install` under gvsh (`cp -r`, `rm -r`, which wa
 with descriptors: vfs/redirect.c keeps the guest path of every descriptor it opens, its
 duplicates included).
 
-Open: Add File Drawer stops at "Owner's name" with "User, alias, or group name could not be
-validated" for `Admin` and `Admin:Home:Xerox`.  What a traced session (`GVX_TRACE=files`)
-shows: tihelper's first PEX request goes as a broadcast to network 0 (`t_sndudata` to
-`00000000 ffffffffffff`, socket 0x14) and xpe never passes it on (no `le` transmit, no
-delivery to the router client), so it ends in `T_UDERROR_IND` 0x8000003E after three
-seconds, twice.  tihelper then asks the host address of the session (network 1, socket
-0x14) directly and gets answers from GlobalView's Clearinghouse: the lookup of
-`Xerox/Home/Admin` returns the name.  After that an XNS ioctl (0x4307 on the PEX stream)
-returns nothing, and the validation fails all the same.  58adm's side was not traced.
+Add File Drawer used to stop at "Owner's name" with "User, alias, or group name could not
+be validated" for every owner.  The cause is tihelper's Clearinghouse search, not the
+lookup: with `TI_force_expanding_ring "5"` (Xerox's tihelper.strings) it widens its
+expanding-ring broadcast (PEX, socket 0x14, client type 2) after the first round four more
+times with hop counts 1 to 4.  xr_ring_forward sends a ring with hop count h only to the
+networks exactly h routers away; a NetHub segment has none, so every one of these rounds
+ends with `T_UDERROR_IND` 0x8000003E (ETIME) after three seconds.  tihelper redoes the
+search (ch_init, ch_augment_base_chs) before a lookup whenever it knows no Clearinghouse
+beyond its base one and the last search is more than 30 s old, i.e. for every validation on
+a network with one Clearinghouse.  The answer of the lookup was ready after about 17 s;
+courmux drops an upcall after 15 s, so tihelper's reply (ioctl 0x4307) got ENOENT and 58adm
+reported the failure.  The overlay `opt/XSoft/Comm/misc/tihelper.strings.sed` sets the
+value to 1 (one round, the local network): the owner is validated in about 2 s, Add File
+Drawer completes ("Admin:Home:Xerox is granted full access"), and the drawer is listed and
+opens on the desktop under Directory > Network > Xerox > Home > Filing > the volume.
+tests/session/filedrawer.sh adds and deletes a drawer (GVX_TEST_CH_USER, default Admin,
+and GVX_TEST_CH_PASSWORD, the Clearinghouse administrator).  Found with
+`GVX_TRACE=files,only=tihelper:58adm:xnskernel` and `GVX_BREAK=ch_local_add`.
 xnsstart now gets the network number of the Genesis file (`-n`), so p10 logs "Server is
 attached to network number: 1" (it said 0); its "Server entry validation failed" at start
 comes before the Clearinghouse is up and is expected.
