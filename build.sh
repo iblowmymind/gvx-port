@@ -279,7 +279,9 @@ else
     done
     # port-root: the port's files (overlay/port-root): new files as they are, and the
     # rewritten Xerox files, each a sed script applied to the pristine file whose sha256 it
-    # was written for (a changed pristine file fails the build instead of being shadowed)
+    # was written for, or a whole new version of it (X with X.orig.sha256, the sha256s of
+    # the pristine files it replaces); a changed pristine file fails the build instead of
+    # being shadowed
     (cd "$REPO/overlay/port-root" && find . -type f ! -name '*.sed' ! -name '*.orig.sha256') | while read -r f; do
         mkdir -p "$REL/port-root/$(dirname "$f")"; cp -p "$REPO/overlay/port-root/$f" "$REL/port-root/$f"
     done
@@ -290,6 +292,21 @@ else
             die "overlay $g: the pristine file changed (its sha256 is not $g.orig.sha256)"
         mkdir -p "$REL/port-root/$(dirname "$g")"
         sed -f "$REPO/overlay/port-root/$f" "$src" > "$REL/port-root/$g"; chmod "$(filemode "$src")" "$REL/port-root/$g"
+    done
+    (cd "$REPO/overlay/port-root" && find . -name '*.orig.sha256') | while read -r f; do
+        g=${f%.orig.sha256}
+        [ -f "$REPO/overlay/port-root/$g.sed" ] && continue
+        [ -f "$REPO/overlay/port-root/$g" ] || die "overlay $g.orig.sha256: no $g"
+        n=0
+        for v in nosds sds; do
+            src=$PRISTINE/$v/$g
+            [ -f "$src" ] || continue
+            n=$((n + 1))
+            grep -qx "$(sha256 "$src")" "$REPO/overlay/port-root/$g.orig.sha256" ||
+                die "overlay $g: the pristine file ($v) changed (its sha256 is not in $g.orig.sha256)"
+            chmod "$(filemode "$src")" "$REL/port-root/$g"
+        done
+        [ $n -gt 0 ] || die "overlay $g: no such pristine file"
     done
     # keyboard descriptions for X.Org (evdev) and XQuartz servers (tools/mkkeyboard.py)
     BWS=$PRISTINE/sds/opt/XSoft/GVX/system/bwsdata; KB=$REL/port-root/opt/XSoft/GVX/system/bwsdata
