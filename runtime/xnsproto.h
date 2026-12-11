@@ -9,9 +9,8 @@
 #define XNSPROTO_H
 #include <stdint.h>
 
-#define XNSK_SOCKET_DEFAULT "/tmp/.xnskernel"
-/* the xnskernel's socket: $GVX_XNSK_SOCKET, else the session's run/xnskernel.sock, else
-   XNSK_SOCKET_DEFAULT */
+/* the xnskernel's socket: $GVX_XNSK_SOCKET, else the session's run/xnskernel.sock ("" outside
+   a session) */
 const char *rt_xnsk_socket(void);
 #define XNSK_SOCKET rt_xnsk_socket()
 

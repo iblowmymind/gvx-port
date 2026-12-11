@@ -136,7 +136,7 @@ class Installer:
 
     def cp_p(self, src, dst_dir):
         dst = os.path.join(self.H(dst_dir), os.path.basename(src))
-        # a name that lost its place to one differing only in case (tools/isofix.py)
+        # a name that lost its place to one differing only in case (mock/isofix.py)
         alt = os.path.join(os.path.dirname(src), '.gvx-case')
         if os.path.isdir(alt) and os.path.basename(src) in os.listdir(alt):
             src = os.path.join(alt, os.path.basename(src))

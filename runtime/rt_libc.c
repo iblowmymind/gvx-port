@@ -9,6 +9,7 @@
  */
 #include "host.h"
 #include "rt.h"
+#include "layout.h"
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <stdlib.h>
@@ -1524,7 +1525,7 @@ static uint32_t t_tmpnam(CPU *C)
     static uint32_t buf;
     static unsigned seq;
     char name[64];
-    snprintf(name, sizeof name, "/tmp/gvx%x%x", (unsigned)getpid() & 0xffff, ++seq);
+    snprintf(name, sizeof name, GVX_GUEST_TMP "/gvx%x%x", (unsigned)getpid() & 0xffff, ++seq);
     uint32_t dst = A(0);
     if (!dst) {
         if (!buf) buf = rt_gmalloc(64);

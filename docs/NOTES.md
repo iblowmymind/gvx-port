@@ -5,14 +5,14 @@
 * GVX 2.3.3 (1999-04-22) – ISO dump on bitsavers is **truncated** (387 MB of 452 MB).
   The lost tail holds `*/installdir.*/XIST/{Doc,dsscripts,gvscripts,install_scripts,messages,system}`
   for all languages plus the whole `Francais/installdir.SunOS`: 94 English/Solaris XIST
-  files (installer scripts, messages, help), no payload.  `tools/mockinstall.py` re-enacts
+  files (installer scripts, messages, help), no payload.  `mock/mockinstall.py` re-enacts
   those scripts itself, so they are not needed; the one decision it used to read from one
   (`install_scripts/install_bwsdata.csh` removing `bwsdata/StandardSNI.Icons` on a 2.2+
   upgrade) is built in.  (They are on GVX 2.3.2, 1998-07-21, whose 123 XIST files present
   on both CDs are byte-identical to 2.3.3's; that CD is no longer used.)
 * PCR 3.4 / 4.4 sources (bitsavers PARC/PCR) used as reference for the runtime.
 
-## Installer (XIST) flow – re-enacted by `tools/mockinstall.py`
+## Installer (XIST) flow – re-enacted by `mock/mockinstall.py`
 `start`/`installgvx` → `xist` (csh initiator) → `xistgui`/`ipmain` (GUI) → `IPinstall.csh`
 → `gvconfig.common` (addids: xwssysu/xwssysg = 26784, timezone) →
 `inst_expand_dependencies | inst_lookup_modules` (moduledepends/moduleparams) →
@@ -97,6 +97,11 @@ printer engine (and GVDS print-service engine): **HP LaserJet III** (PCL5).
 * `GVX_PRECALL="fn(args);..."` (+ `GVX_PRECALL_EXIT=1`) - call guest functions before the entry point.
 * `GVX_TRACE=signals` logs every delivery/setcontext with %o0/%sp and armed depth; EFAULTs are always logged.
 * `[debug] trace` in the configuration sets GVX_TRACE for a session; logs are in `<home>/logs`.
+* `GVX_HEAPWATCH=addr` (hex) logs the allocation and release of that heap block with the guest
+  caller.  `GVX_TEST_PAGESIZE=16384` makes the runtime act on a 16 KB page host anywhere;
+  `GVX_DIR_SNAPSHOT=1` lists directories the way macOS has to (no getdents64);
+  `GVX_WAKE_PIPE=0` turns the signal wake-up pipe off (for comparison).  `GVX_SHM_ARENA`
+  names a session's shared memory arena for its later programs (set by the runtime).
 * `GVX_TRACE=...,only=PROG:PROG` traces only the named programs of the session (e.g.
   `files,only=tihelper:58adm`); the others stay quiet.
 
@@ -145,7 +150,7 @@ cache must be (re)filled after newAppls install (now `gvxtranslate modules`).
   Escape STOP, and the editing cluster is AGAIN/SAME/COPY over DELETE/FIND/MOVE.
 - Desktop reached: log on (Admin), Workspace created, Directory/Loader open; ~160 modules
   run, including printing (Imaging Basics needed libm's __rint/__huge_val, supplied by
-  tools/mksunlib.py as Solaris archives PCR searches).
+  mock/mksunlib.py as Solaris archives PCR searches).
 - Clearinghouse initialization (Initialize Network) crashes: AddNewOrg gets a NIL org
   sorter (CHNameToAddrMapper globalframe+0x34, set by an init process, NoName_Q8052)
   during CHServerColdStart.  The partially initialised MCH volume made every boot crash;
@@ -174,7 +179,7 @@ on its own frame window about 300 ms later.  TIP then falls back to a focus wind
 has no TIP table, so MatchActions gets a NIL table for every key and no notifier runs.
 Clicks still worked because mouse events are matched against the window under the
 pointer.  The Installation Guide says the same thing: "tell Motif not to grab the input
-focus" (`Mwm.startupKeyFocus: False`).  testdisplay.sh and gvxctl (when it
+focus" (`Mwm.startupKeyFocus: False`).  tests/session/testdisplay.sh and gvxctl (when it
 starts the window manager) run
 `mwm -xrm 'Mwm*enforceKeyFocus: False' -xrm 'Mwm*startupKeyFocus: False'`.  If you run
 GVX under your own mwm, put both resources in ~/.Xdefaults.  With these settings, typing,
@@ -295,17 +300,20 @@ host's lp, to `[printing] printer`).
 An install is owned by an ordinary user, in any directory, with nothing created outside it
 (the only way on macOS: read-only system volume, no /opt or / links):
 
-    <home>/releases/<id>/   one immutable release: root/ (the pristine XIST result),
-                            variants/sds/ (what SDS adds), port-root/ (the port's own files,
-                            .gvx-native/ the translated twins of the SPARC programs),
-                            port-services/ (gvxctl, xnskernel, x8proxy, tools),
-                            native-cache/, the two indexes vfs-sds.idx / vfs-nosds.idx,
-                            manifest.json
-    <home>/releases/current the release that runs
+    <home>/releases/<id>/   one release, read-only once added: root/ (the pristine XIST
+                            result), variants/sds/ (what SDS adds), port-root/ (the port's
+                            own files, .gvx-native/ the translated twins of the SPARC
+                            programs), port-services/ (gvxctl, xnskernel, x8proxy, gvxidx,
+                            ...), native-cache/, the two indexes vfs-sds.idx / vfs-nosds.idx,
+                            manifest.json, release.info, release.sha256
+    <home>/releases/current the release that runs (a relative symbolic link)
+    <home>/config/          gvx-port.toml, the settings
     <home>/data/            everything a session writes that is kept: root/ (an upper layer
-                            over the release), ns/, desktops/, printing/, sds/, license.dat
+                            over the release), ns/, desktops/, printing/, sds/, license.dat,
+                            port-services/ (fixval.stamp, run-time translations, print jobs)
     <home>/run/             one session's files (tmp, gen, pids, locks, shm); emptied at the end
-    <home>/logs/
+    <home>/logs/, backups/
+    <home>/bin/             gvxctl and startgvx (links into releases/current)
 
 - **The view** (`vfs/`, libgvxvfs): a Solaris path is resolved through the mount table of
   `vfs/layout.c` (the release layers under data/root as a union, the volumes as plain
@@ -342,8 +350,18 @@ An install is owned by an ordinary user, in any directory, with nothing created 
   (macOS's SysV limits are a few MB, PCR uses 32 MB segments), SIGBUS ->
   SIGSEGV for protection faults, x18 left alone on arm64, getpeereid for xnskernel, an
   XQuartz keyboard file (macOS virtual keycodes + 8; gvxctl/xkbtables.h has the xkb keycode tables
-  macOS lacks).  `.github/workflows/macos-port.yml` builds on macos-15 (arm64) and
-  macos-15-intel and runs translated CD programs.
+  macOS lacks).  `gvxctl start` starts XQuartz (`open -g -a XQuartz`) when the display is
+  not up, and with no DISPLAY uses the one launchd gives XQuartz; printed pages go to the
+  system print dialog (`osascript`, `[printing] action = "dialog"`); on a case-insensitive
+  volume the VFS escapes names that differ only in case on disk (".gvx~<hex>") whatever
+  `[vfs] casefold` says.  `.github/workflows/ci.yml` builds and tests on macos-15 (arm64)
+  and macos-15-intel; these macOS paths have not been run in this repository's own checks
+  on Linux (the C compiles there only in CI).
+- **/tmp**: nothing of a session is in the host's /tmp, with one exception: x8proxy listens
+  on the host's X socket directory (`/tmp/.X11-unix/X<n>`, display numbers from 20), which
+  the guest sees through a passthrough.  The guest's /tmp is run/tmp.  Both directories are
+  named once, in `vfs/layout.h`; `tests/check-repo.sh` fails on any other "/tmp/ string in
+  the host programs' sources.
 
 ## Building and installing
 
@@ -353,19 +371,51 @@ same media give the same bytes), the native stage (the translated twins, xnskern
 driver modules, the port's programs) and the release in `build/release/<id>`.  The release
 tree is never patched: the port's changes to Xerox files are sed scripts in
 `overlay/port-root` applied to copies in port-root/ (each checked against the original's
-sha256).  `packaging/install.sh` (copied into the distribution as `install.sh`) copies the
-release into `<home>/releases/<id>`, points `current` at it and writes the configuration
-(`config/gvx-port.toml`, `gvxctl config default` documents it).
+sha256).  The build-time Python (the mock install, the ISO handling, the Solaris library
+members) is in `mock/` and never part of a release.  The last step writes
+`release.sha256` (`gvxidx sums`): the sha256 of every file of the release.
+`packaging/install.sh` (copied into the distribution as `install.sh`) runs the release's
+own `gvxctl release add` and, on an existing install, `gvxctl release use`.
 - **Version**: `VERSION` (or `--version`) plus a build number that goes up whenever the
-  sources a distribution is made from changed (`RELEASE_STAMP`).
+  sources a distribution is made from changed (`RELEASE_STAMP`, `RELEASE_BUILD` in
+  release.info).
 - **Rebuilds**: the stages keep stamps of the sources they depend on and redo only on a
   change; the compiler cache makes the unchanged units cheap.
-- Installs of the old layout (a patched `root/`) are not converted yet.
+- Installs made before the reorganization (a patched `root/`) are not converted, and an
+  unreleased intermediate configuration (`backend = "local"`) fails `gvxctl config check`.
+
+## Releases, upgrades, backups
+
+`gvxctl/release.c`.  `gvxctl release add PACKAGE.tar.gz|DIR` copies the release (from a
+package, a distribution directory such as `build/`, or a release directory) to
+`releases/<id>.partial`, checks it (the manifest is what `gvxidx manifest` makes of the
+index; every index entry matches its layer file in type, size, sha256, link target and
+native twin; every file matches `release.sha256` and no other file is there), makes it
+read-only and renames it into place.  The first release added makes the install
+(`--prefix`, else `GVX_HOME`, else `~/GlobalView`): `config/gvx-port.toml` with the answers
+(`--sds`, `--standalone`), the license (`--license FILE`, `--no-license`), the directories,
+`bin/gvxctl` and `bin/startgvx`, and the PATH line (`--path yes|no`).  A release for another
+platform, or one that fails the check, is not added.  `release use ID` points
+`releases/current` at another release (a new link renamed over the old one); that is the
+whole upgrade, and the stale-shadow rule of the VFS (a copy made from a program of the
+older release is ignored when the current release has another program there) does the
+rest.  `release remove ID` deletes a release that is not the current one; `release list`.
+`use`, `remove`, `backup create` and `backup restore` take the session lock: they refuse
+while a session runs.  `gvxctl backup create [NAME]` writes
+`backups/<UTC time>-<release id>[-NAME].tar.gz` with config/ and data/ and their extended
+attributes, and reads one file's attributes back to check the host's tar kept them;
+`backup restore NAME` moves config/ and data/ to `backups/pre-restore-<time>/` and unpacks
+the backup; `backup list`.  `gvxctl doctor` checks the configuration, the current release
+(as `release add` does), extended attributes in data/, the socket path length, leftovers of
+a session or of an interrupted release command, and the host's X utilities.
+`gvxctl license FILE` installs data/license.dat.
 
 ## Tests
 
 `make test` runs the unit tests (`tests/unit`, the library and the runtime's file layer with
-stubs) and a short differential fuzz of the VFS in both case modes; `make fuzz` is the long
+stubs), the repository checks (`tests/check-env.sh`; `tests/check-repo.sh`: no .py or .sh
+in the port's port-root files or a built release, no "/tmp/ in the host programs' sources
+outside the mount table) and a short differential fuzz of the VFS in both case modes; `make fuzz` is the long
 fuzz, `make fuzz-every` the one that compares the whole tree after every step.
 `tests/session/run.sh` drives a real session of a fresh install on an X display with a
 window manager (xdotool): first boot (every application of newAppls loaded), logon, `gvxctl
@@ -431,15 +481,21 @@ untouched (`lp`, `lpstat` and `cancel` are its commands).  No shell script of th
 during a session, and no program of the host (tests/session/no-port-scripts.sh).
 
 Environment variables: `tests/check-env.sh` (part of `make test`) lists every `GVX_` name
-the sources use, in groups, and fails on an unlisted one.  Set by the user: `GVX_HOME`,
-`GVX_TRACE`, `GVX_CACHE_STRICT`.  Set by gvxctl for the session's programs: `GVX_SESSION`,
-`GVX_CWD`, `GVX_VCRED`, `GVX_FAKEROOT`, `GVX_LOG`, `GVX_XNSK_SOCKET`, `GVX_VPS`,
-`GVX_HOST_DISPLAY`, `GVX_PRINTER_DEV`, `GVX_PRINT_DROP`, `GVX_PRINT_ACTION`, `GVX_PRINTER`,
-`GVX_PAPER`.  Developer switches of the runtime: see
-"Runtime debugging aids".  The build's (`GVX_CC_LAUNCHER`, `GVX_CFLAGS`, `GVX_RTOBJ`,
-gvxtranslate's `GVX_RUNTIME`, the mock install's `GVX_STANDALONE`, `GVX_XNS_DOMAIN`,
-`GVX_XNS_ORG`, `GVX_PRINTER_MODEL`) and the session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`,
-`GVX_HOME2`).
+the sources use, in groups, and fails on an unlisted one or one this list does not name.
+Set by the user: `GVX_HOME` (the install), `GVX_TRACE`, `GVX_CACHE_STRICT` (no translation
+at run time: a program without native code fails).  Set by gvxctl for the session's
+programs: `GVX_SESSION`, `GVX_CWD`, `GVX_VCRED`, `GVX_FAKEROOT`, `GVX_LOG`,
+`GVX_XNSK_SOCKET`, `GVX_VPS`, `GVX_HOST_DISPLAY`, `GVX_PRINTER_DEV`, `GVX_PRINT_DROP`,
+`GVX_PRINT_ACTION`, `GVX_PRINTER`, `GVX_PAPER`.  Developer switches of the runtime
+("Runtime debugging aids"): `GVX_BREAK`, `GVX_BREAK_PEEK`, `GVX_BREAK_STR`, `GVX_WATCH`,
+`GVX_PRECALL`, `GVX_PRECALL_EXIT`, `GVX_HEAPWATCH`, `GVX_SHM_ARENA`, `GVX_TEST_PAGESIZE`,
+`GVX_DIR_SNAPSHOT`, `GVX_WAKE_PIPE`.  The build's: `GVX_CC_LAUNCHER`, `GVX_CFLAGS`,
+`GVX_RTOBJ`, gvxtranslate's `GVX_RUNTIME`, the mock install's `GVX_STANDALONE`,
+`GVX_XNS_DOMAIN`, `GVX_XNS_ORG`, `GVX_PRINTER_MODEL`.  The session tests': `GVX_TEST_WORK`
+(their scratch directory), `GVX_TEST_PASSWORD`, `GVX_TEST_USER`, `GVX_TEST_DOMAIN`,
+`GVX_TEST_ORG` (the logon), `GVX_TEST_CH_USER`, `GVX_TEST_CH_PASSWORD` (the Clearinghouse
+administrator), `GVX_ORG_PASSWORD`, `GVX_HOME2` (the second install of nethub.sh),
+`GVX_TEST_UPGRADE_APP` (upgrade.sh).
 
 ## File Service with a Clearinghouse
 

@@ -77,9 +77,9 @@ int gvx_layout_init(struct gvx_layout *L, const char *home, const char *release_
         add(L, "/opt/XSoft/License/license.dat", VFS_FILE, L->data, "license.dat") < 0 ||
         add(L, "/opt/XSoft/logs", VFS_PLAIN, L->logs, "") < 0 ||
         add(L, "/opt/XSoft/GVX/misc", VFS_VOLATILE, L->run, "misc") < 0 ||
-        add(L, "/tmp", VFS_PLAIN, L->run, "tmp") < 0 ||
+        add(L, GVX_GUEST_TMP, VFS_PLAIN, L->run, "tmp") < 0 ||
         add(L, "/var/tmp", VFS_PLAIN, L->run, "tmp") < 0 ||
-        add_host(L, "/tmp/.X11-unix") < 0 ||     /* (X servers: the host's) */
+        add_host(L, GVX_HOST_X11_DIR) < 0 ||     /* (X servers: the host's) */
         add(L, "/dev", VFS_DEV, NULL, NULL) < 0 ||
         add(L, "/proc", VFS_HOST, NULL, NULL) < 0)
         return -1;

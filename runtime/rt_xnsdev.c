@@ -15,7 +15,7 @@ const char *rt_xnsk_socket(void)
     static char b[4096];
     if (e && *e) return e;
     if (rt_layout && !b[0]) gvx_layout_path(rt_layout, rt_layout->run, "xnskernel.sock", b, sizeof b);
-    return b[0] ? b : XNSK_SOCKET_DEFAULT;
+    return b;
 }
 #include <errno.h>
 #include <fcntl.h>
