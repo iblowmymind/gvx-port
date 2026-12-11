@@ -379,6 +379,12 @@ static uint32_t t_t_sndudata(CPU *C)
     be32(b + 8, al ? tpi_append(b, &cl, nb_buf(ud), al) : 0);
     be32(b + 12, ol);
     be32(b + 16, ol ? tpi_append(b, &cl, nb_buf(ud + 12), ol) : 0);
+    if (rt_trace & TR_FILES) {
+        char hx[3 * 24 + 1] = "";
+        const uint8_t *a = nb_buf(ud);
+        for (uint32_t i = 0; i < al && i < 24; i++) snprintf(hx + 2 * i, 3, "%02x", a[i]);
+        rt_log("t_sndudata(fd %d): %u bytes to %s", fd, dl, hx);
+    }
     int r = rt_xns_hputmsg(fd, b, cl, nb_buf(ud + 24), dl, 0);
     if (r < 0) TFAIL(TSYSERR, -r);
     RETURN(0);
