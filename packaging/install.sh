@@ -1,41 +1,34 @@
 #!/bin/sh
 # install.sh - install Xerox GlobalView for X (gvx-port) for the current user from a
 # distribution: a prebuilt release, or the build/ directory that build.sh makes.  The
-# distribution holds GlobalView 2.1 + 2.3.3 already installed and translated into native
-# code for this kind of computer; install.sh puts it in place, or upgrades the install
-# that is already there:
+# distribution holds one release (release/<id>: GlobalView 2.1 + 2.3.3 as the Xerox
+# installer leaves it, with and without Shared Document Services, the port's own files and
+# the native code of every program); install.sh adds it to the install directory and makes
+# it the current release:
 #
-#   tar xzf GlobalView-<version>-<platform>.tar.gz && cd GlobalView-<version>-<platform> && ./install.sh
-#   (from source: ./build.sh, which copies this file to build/install.sh and ends by running it)
+#   ~/GlobalView/releases/<id>/      the release (never written to by GlobalView)
+#   ~/GlobalView/releases/current    -> <id>
+#   ~/GlobalView/config/gvx-port.toml  the settings (written once, with the answers below)
+#   ~/GlobalView/data/               everything GlobalView keeps (the license, desktops,
+#                                    the NS volume, SDS data, what it changes)
+#   ~/GlobalView/run/, logs/         the running session's files, the logs
+#   ~/GlobalView/bin/gvxctl, startgvx
 #
 # No compiler and no root needed; nothing outside the install directory is changed apart
-# from the startgvx command (and, if you agree, a PATH line in your shell profile).
+# from the startgvx and gvxctl commands (and, if you agree, a PATH line in your profile).
+# Installing a release that is already there again needs --force; data/ and config/ are
+# never touched by it.  An install of the earlier layout (a root/ directory) is refused:
+# move it away first.
 #
-# A new install asks whether to install Shared Document Services, whether this is a
-# standalone workstation, and for your license file.
-#
-# When GlobalView is already installed in the directory, the versions are compared:
-#   - this distribution is newer: an upgrade.  The programs, their native code, the
-#     helpers, launchers and the native code cache of the applications become this
-#     release's.  Everything else is kept: the GlobalView file system (system volume,
-#     Loader, desktops, the printing volume), the File Service volumes, the Clearinghouse,
-#     mail and print service data, the license, the XNS host number, settings, logs and
-#     any file that is not part of a release (tools/upgrade.py has the list).  The choices
-#     of the first install (SDS, standalone, where startgvx is) are kept unless given
-#     again.  The earlier programs are left in root.old-<version>, which can be removed.
-#   - the same version: nothing to do (with --license FILE: the license is installed)
-#   - older: refused
-#   --force installs this distribution over the existing install whatever the versions.
-#
-# Options (anything not given is asked for; --yes takes the defaults):
+# Options (anything not given is asked for on a first install; --yes takes the defaults):
 #   --prefix DIR          install location (default ~/GlobalView)
-#   --bin DIR             where the startgvx command goes (default ~/.local/bin)
+#   --bin DIR             where the startgvx and gvxctl commands go (default ~/.local/bin)
 #   --license FILE        your GlobalView license file (license.dat)
 #   --no-license          install without one (add it later: ./install.sh --license FILE)
 #   --sds yes|no          Shared Document Services (Clearinghouse, mail, print and file
 #                         services for the XNS network)                          [default no]
 #   --standalone yes|no   standalone workstation: no XNS network                [default no]
-#   --force               install over the existing install whatever its version
+#   --force               install the release again if it is there already
 #   --yes                 do not ask; use the defaults for anything not given
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -67,21 +60,15 @@ ask() {
     eval "$1=\${ans:-\$3}"
 }
 yesno() { case "$1" in [Yy]*|1|true|on) echo yes ;; *) echo no ;; esac; }
-# info FILE KEY: a value of a release.info / install.conf file
 info() { [ -f "$1" ] && sed -n "s/^$2=//p" "$1" | head -1; }
-# newer A B: version A (dotted numbers) is newer than B
-newer() {
-    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)" = "$1" ]
-}
 
 OS=$(uname -s); ARCH=$(uname -m)
-[ -f "$HERE/release.info" ] && [ -d "$HERE/root" ] ||
+ID=$(info "$HERE/release.info" RELEASE_ID)
+[ -n "$ID" ] && [ -d "$HERE/release/$ID" ] ||
     die "this script installs the distribution it is part of, and there is none in $HERE.
 Extract a release and run its install.sh, or build one from source with ./build.sh"
-NEW_VERSION=$(info "$HERE/release.info" RELEASE_VERSION); NEW_BUILD=$(info "$HERE/release.info" RELEASE_BUILD)
 RELEASE_OS=$(info "$HERE/release.info" RELEASE_OS); RELEASE_ARCH=$(info "$HERE/release.info" RELEASE_ARCH)
-NEW=$NEW_VERSION.${NEW_BUILD:-0}
-echo "GlobalView for X $NEW_VERSION (build ${NEW_BUILD:-0}) for $RELEASE_OS $RELEASE_ARCH"
+echo "GlobalView for X, release $ID"
 case "$ARCH" in aarch64) A=arm64 ;; amd64) A=x86_64 ;; *) A=$ARCH ;; esac
 [ "$OS" = "$RELEASE_OS" ] && [ "$A" = "$RELEASE_ARCH" ] ||
     die "this distribution is for $RELEASE_OS $RELEASE_ARCH, not $OS $ARCH (build from source with build.sh)"
@@ -89,69 +76,24 @@ case "$ARCH" in aarch64) A=arm64 ;; amd64) A=x86_64 ;; *) A=$ARCH ;; esac
 ask PREFIX "Install GlobalView in" "$HOME/GlobalView"
 mkdir -p "$PREFIX"; PREFIX=$(cd "$PREFIX" && pwd)
 [ "$HERE" != "$PREFIX" ] || die "the install location is the distribution itself; choose another directory"
-ROOT=$PREFIX/root; REPO=$PREFIX/gvx-port
-HOW="./install.sh --license FILE"
-. "$HERE/gvx-port/tools/finish-install.sh"
+[ ! -d "$PREFIX/root/opt/XSoft" ] ||
+    die "$PREFIX holds an install of the earlier layout (root/); move it away first (its data is not taken over)"
+FIRST=; [ -f "$PREFIX/config/gvx-port.toml" ] || FIRST=1
 if [ -n "$LICENSE" ]; then
     [ -f "$LICENSE" ] || die "no license file $LICENSE"
     LICENSE=$(cd "$(dirname "$LICENSE")" && pwd)/$(basename "$LICENSE")
 fi
-
-# ------------------------------------------------------------------ what is there
-# an existing install: one made by this script (release.info), by its predecessors
-# (setup.sh: .setup-done; the earlier install.sh: .done-install) or any activated root
-MODE=fresh
-if [ -d "$ROOT/opt/XSoft" ] && { [ -f "$PREFIX/release.info" ] || [ -f "$PREFIX/.setup-done" ] ||
-     [ -f "$PREFIX/.done-install" ] || [ -f "$ROOT/.relocated-root" ]; }; then
-    OLD_VERSION=$(info "$PREFIX/release.info" RELEASE_VERSION); OLD_BUILD=$(info "$PREFIX/release.info" RELEASE_BUILD)
-    case "$OLD_VERSION" in ""|*[!0-9.]*) OLD_VERSION=0 ;; esac   # (before versions, or a dated release name)
-    OLD=$OLD_VERSION.${OLD_BUILD:-0}
-    OLDNAME="version $OLD_VERSION build ${OLD_BUILD:-0}"; [ "$OLD" = 0.0 ] && OLDNAME="an earlier, unnumbered version"
-    echo "GlobalView is installed in $PREFIX: $OLDNAME"
-    if [ -n "$FORCE" ] || newer "$NEW" "$OLD"; then MODE=upgrade
-    elif [ "$NEW" = "$OLD" ]; then
-        if [ -n "$LICENSE" ]; then finish_license; exit 0; fi
-        echo "It is this version: nothing to do.  (--license FILE installs a license; --force installs again.)"
-        exit 0
-    else
-        die "the installed version is newer than this one ($NEW_VERSION build ${NEW_BUILD:-0}); nothing was changed (--force to install it anyway)"
-    fi
-elif [ -e "$ROOT" ]; then
-    die "$ROOT exists but is not a GlobalView install of gvx-port; choose another directory or move it away"
-fi
-
-if [ $MODE = upgrade ]; then
-    # the choices of the first install, unless given again
-    C=$PREFIX/install.conf
-    [ -n "$BIN" ] || BIN=$(info "$C" BIN)
-    [ -n "$SDS" ] || SDS=$(info "$C" SDS)
-    [ -n "$STANDALONE" ] || STANDALONE=$(info "$C" STANDALONE)
-    # (installs made before install.conf: SDS is there or not; standalone is in gvx-env.sh)
-    [ -n "$SDS" ] || { [ -d "$ROOT/opt/XSoft/SDS" ] && SDS=yes || SDS=no; }
-    [ -n "$STANDALONE" ] || STANDALONE=$(sed -n 's/^: ${GVX_STANDALONE:=\([a-z]*\)}.*/\1/p' "$ROOT/opt/XSoft/GVX/native/gvx-env.sh" 2>/dev/null | head -1)
-    [ -n "$BIN" ] || { p=$(command -v startgvx 2>/dev/null || true); [ -n "$p" ] && grep -qF "$ROOT/" "$p" 2>/dev/null && BIN=$(dirname "$p"); }
-    ask BIN "Put the startgvx command in" "$HOME/.local/bin"
-    SDS=$(yesno "$SDS"); STANDALONE=$(yesno "${STANDALONE:-no}")
-    # Neither GlobalView nor a service of this install (xnskernel and the XNS daemons, the
-    # File Service: they stay up between sessions and may be serving others) may be
-    # running: their files are about to be moved.  Nothing is stopped here.
-    if pgrep -f "$ROOT/(opt|scsx|usr)/" >/dev/null 2>&1; then
-        pgrep -fl "$ROOT/(opt|scsx|usr)/" | cut -c1-120 | head -8
-        echo "To stop them: log off and quit GlobalView, then startgvx -cleanup (it stops what is left of the"
-        echo "session, the File Service and the XNS services; the next startgvx starts them again)."
-        die "GlobalView or its services are running from $ROOT; nothing was changed"
-    fi
-else
-    ask BIN "Put the startgvx command in" "$HOME/.local/bin"
-    ask SDS "Install Shared Document Services (Clearinghouse, mail, print, file services)? (yes/no)" no
+if [ -n "$FIRST" ]; then
+    ask SDS "Shared Document Services (Clearinghouse, mail, print, file services)? (yes/no)" no
     ask STANDALONE "Standalone workstation without an XNS network? (yes/no)" no
     SDS=$(yesno "$SDS"); STANDALONE=$(yesno "$STANDALONE")
-    [ -n "$NOLIC" ] || ask LICENSE "GlobalView license file (license.dat) (leave blank for 6-day grace period)" ""
+    [ -n "$NOLIC" ] || ask LICENSE "GlobalView license file (license.dat) (leave blank for the 6-day grace period)" ""
     if [ -n "$LICENSE" ]; then
         [ -f "$LICENSE" ] || die "no license file $LICENSE"
         LICENSE=$(cd "$(dirname "$LICENSE")" && pwd)/$(basename "$LICENSE")
     fi
 fi
+ask BIN "Put the startgvx and gvxctl commands in" "$HOME/.local/bin"
 mkdir -p "$BIN"; BIN=$(cd "$BIN" && pwd)
 
 # ------------------------------------------------------------------ prerequisites
@@ -171,78 +113,61 @@ if [ -n "$miss" ]; then
     die "install the missing programs and run install.sh again"
 fi
 
-# ------------------------------------------------------------------ files
-# The new root is put together next to the installed one (root.new) and takes its place
-# only when it is complete; until then the install is untouched.
-if [ $MODE = upgrade ]; then say "Upgrading GlobalView in $PREFIX ($OLDNAME -> version $NEW_VERSION build ${NEW_BUILD:-0})"
-else say "Installing in $PREFIX"; fi
-NEWROOT=$PREFIX/root.new
-rm -rf "$NEWROOT"; mkdir "$NEWROOT"
-# tar keeps the links and modes (cp -a is not the same everywhere)
-(cd "$HERE/root" && tar cf - .) | (cd "$NEWROOT" && tar xpf -)
-chmod -R u+w "$NEWROOT"
-if [ $SDS = no ]; then
-    echo "without Shared Document Services"
-    python3 "$HERE/gvx-port/tools/variant.py" apply "$NEWROOT" "$HERE/variants/nosds.tar"
-fi
-if [ $MODE = upgrade ]; then
-    # the native code cache holds what GlobalView translated itself: usable by this release
-    # when its translator and runtime are the ones the cache was made with
-    KEEPNATIVE=
-    abi=$(info "$PREFIX/release.info" RELEASE_ABI)
-    [ -n "$abi" ] && [ "$abi" = "$(info "$HERE/release.info" RELEASE_ABI)" ] && KEEPNATIVE=--keep-native
-    python3 "$HERE/gvx-port/tools/upgrade.py" "$ROOT" "$NEWROOT" $KEEPNATIVE ||
-        { rm -rf "$NEWROOT"; die "the upgrade failed; the install in $PREFIX is unchanged"; }
-    # the earlier programs (no user data is left in them)
-    BACKUP=$PREFIX/root.old-$OLD
-    [ -e "$BACKUP" ] && BACKUP=$BACKUP-$(date +%Y%m%d%H%M%S)
-    mv "$ROOT" "$BACKUP"
-    mv "$NEWROOT" "$ROOT"
-    echo "the earlier version's programs are in $BACKUP (it can be removed)"
-    rm -f "$PREFIX/.setup-done" "$PREFIX"/.done-*   # (markers of the earlier installers)
+# ------------------------------------------------------------------ the release
+R=$PREFIX/releases
+mkdir -p "$R"
+if [ -d "$R/$ID" ] && [ -z "$FORCE" ] && cmp -s "$HERE/release/$ID/release.info" "$R/$ID/release.info"; then
+    echo "release $ID is installed already (--force installs it again)"
 else
-    mv "$NEWROOT" "$ROOT"
+    if [ -d "$R/$ID" ] && [ "$(readlink "$R/current" 2>/dev/null)" = "$ID" ] &&
+       "$R/$ID/port-services/bin/gvxctl" status >/dev/null 2>&1; then
+        die "a session of release $ID is running; stop it first (gvxctl stop)"
+    fi
+    say "Installing release $ID in $PREFIX"
+    rm -rf "$R/$ID.partial"
+    mkdir "$R/$ID.partial"
+    # tar keeps the links and modes (cp -a is not the same everywhere)
+    (cd "$HERE/release/$ID" && tar cf - .) | (cd "$R/$ID.partial" && tar xpf -)
+    rm -rf "$R/$ID.old"
+    [ -d "$R/$ID" ] && mv "$R/$ID" "$R/$ID.old"
+    mv "$R/$ID.partial" "$R/$ID"
+    rm -rf "$R/$ID.old"
 fi
-rm -rf "$REPO"
-(cd "$HERE" && tar cf - gvx-port) | (cd "$PREFIX" && tar xpf -)
+ln -sfn "$ID" "$R/current.new" && mv -f "$R/current.new" "$R/current" 2>/dev/null ||
+    { rm -f "$R/current"; ln -s "$ID" "$R/current"; rm -f "$R/current.new"; }
+mkdir -p "$PREFIX/config" "$PREFIX/data" "$PREFIX/run" "$PREFIX/logs" "$PREFIX/bin"
+GVXCTL=$R/current/port-services/bin/gvxctl
+if [ -n "$FIRST" ]; then
+    sds="false"; [ "$SDS" = yes ] && sds="true "
+    sa="false"; [ "$STANDALONE" = yes ] && sa="true "
+    "$GVXCTL" config default | sed -e "s/^sds = false/sds = $sds/" -e "s/^standalone = false/standalone = $sa/" \
+        > "$PREFIX/config/gvx-port.toml"
+    echo "settings: $PREFIX/config/gvx-port.toml"
+fi
+ln -sfn ../releases/current/port-services/bin/gvxctl "$PREFIX/bin/gvxctl"
+ln -sfn gvxctl "$PREFIX/bin/startgvx"
 
-# ------------------------------------------------------------------ activation
-say "Activating the install"
-GVX_INSTALL_MODE=relocatable GVX_STANDALONE=$STANDALONE sh "$REPO/tools/activate.sh" "$ROOT"
-
-# the network configuration of xnskernel, with the defaults (an upgrade keeps the user's)
-[ -e "$PREFIX/xnskernel.cfg" ] || cat > "$PREFIX/xnskernel.cfg" <<'EOF'
-; xnskernel.cfg - the network GlobalView's XNS stack is attached to
-;
-; network_backend:
-;   pcap     raw Ethernet on a host interface through libpcap (the default)
-;   nethub   a NetHub virtual Ethernet over TCP (github.com/devhawala/dodo)
-;   local    a network between the GlobalView instances on this machine only
-network_backend = pcap
-
-[XNSup]
-; the default Clearinghouse domain and organization
-; (GVX_XNS_DOMAIN/GVX_XNS_ORG in the environment override them)
-domain = Home
-organization = Xerox
-
-[Pcap]
-; the interface to attach to; empty: the first one that is up and not loopback
-interface =
-
-[NetHub]
-host = localhost
-port = 3333
-EOF
-
-finish_license
-finish_startgvx
-# what is installed: the version, and the choices (for the next upgrade)
-cp "$HERE/release.info" "$PREFIX/release.info"
-printf 'SDS=%s\nSTANDALONE=%s\nBIN=%s\n' "$SDS" "$STANDALONE" "$BIN" > "$PREFIX/install.conf"
-if [ $MODE = upgrade ]; then
-    echo "GlobalView in $PREFIX is now version $NEW_VERSION build ${NEW_BUILD:-0}."
+# ------------------------------------------------------------------ license, commands
+if [ -n "$LICENSE" ] && [ -s "$LICENSE" ]; then
+    cp "$LICENSE" "$PREFIX/data/license.dat" && chmod 644 "$PREFIX/data/license.dat"
+    echo "license installed: $PREFIX/data/license.dat"
+elif [ -s "$PREFIX/data/license.dat" ]; then
+    echo "license: $PREFIX/data/license.dat"
 else
-    echo "GlobalView $NEW_VERSION build ${NEW_BUILD:-0} is installed in $PREFIX."
-    echo "See README.md for the first start."
+    echo "no license installed: GlobalView uses the 6-day grace period; install one later with ./install.sh --license FILE"
 fi
+ln -sfn "$PREFIX/bin/gvxctl" "$BIN/gvxctl"
+ln -sfn "$PREFIX/bin/startgvx" "$BIN/startgvx"
+say "Done"
+case ":$PATH:" in
+*":$BIN:"*) echo "Start it with: startgvx" ;;
+*)  rc=$HOME/.profile; [ "$OS" = Darwin ] && rc=$HOME/.zprofile
+    line="export PATH=\"$BIN:\$PATH\""
+    a=yes; [ -t 0 ] && [ -z "$YES" ] && { printf 'Add %s to PATH in %s? [yes]: ' "$BIN" "$rc"; read a </dev/tty || a=; a=${a:-yes}; }
+    if [ "$(yesno "$a")" = yes ]; then
+        grep -qF "$line" "$rc" 2>/dev/null || echo "$line" >> "$rc"
+        echo "Added $BIN to PATH in $rc (open a new terminal), then start it with: startgvx"
+    else
+        echo "Start it with: $BIN/startgvx"
+    fi ;;
+esac

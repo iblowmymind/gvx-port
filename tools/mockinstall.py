@@ -18,8 +18,13 @@ Every absolute path the scripts touch ("/XSoft/...", "/opt/...", "/etc/...",
 "/kernel/drv/...", "/tmp/...") is redirected under --root.  Symlinks that the
 real installer created with absolute targets are created relative so the tree
 is self-contained.  Ownership uses the real numeric ids (xwssysu/xwssysg are
-26784 per addids.solaris).  Everything is logged to
-<root>/opt/XSoft/logs/mockinstall.log.
+26784 per addids.solaris); an installation by an ordinary user, which cannot change
+owners, records them in --owners instead.  Everything is logged to --log (default
+<root>/mockinstall.log).
+
+The tree is meant to be reproducible: the install timestamps (GVX/system/timestamp.tmp,
+/scsx/bs5800/.FSstamp, which XIST makes with XIST/test.o) are not written here; the first
+start of an install makes them (gvxctl), so the licence grace period starts then.
 
 SPARC helper binaries the installer executes (XIST/test.o for the license
 timestamp) are run as statically translated native binaries supplied with
@@ -33,8 +38,9 @@ XSOFTDIR, GVXDIR, XNSDIR, SDSDIR = 'XSoft', 'GVX', 'Comm', 'SDS'
 
 
 class Installer:
-    def __init__(self, root, sparc_tools, uname_r, log):
+    def __init__(self, root, sparc_tools, uname_r, log, owners=None):
         self.root = os.path.abspath(root)
+        self.owners = owners
         self.sparc_tools = sparc_tools
         self.uname_r = uname_r
         self.logf = log
@@ -111,7 +117,16 @@ class Installer:
         try:
             os.chown(hp, uid, gid, follow_symlinks=True)
         except PermissionError:
-            self.log(f'  (warn) cannot chown {p}')
+            self.record_owner(hp, uid, gid)
+
+    def record_owner(self, hp, uid, gid):
+        """The owner a file would have (an installation without the right to chown)."""
+        if self.owners is None:
+            return
+        rp = os.path.realpath(hp)
+        if rp != self.root and not rp.startswith(self.root + '/'):
+            return
+        self.owners.write(f'/{os.path.relpath(rp, self.root) if rp != self.root else ""} {uid} {gid}\n')
 
     def chmod(self, p, mode):
         os.chmod(self.H(p), int(str(mode), 8))
@@ -144,7 +159,7 @@ class Installer:
                 try:
                     os.chown(n, UIDS[owner], GIDS[group])
                 except PermissionError:
-                    pass
+                    self.record_owner(n, UIDS[owner], GIDS[group])
                 os.chmod(n, int(mode, 8))
 
     # --------------------------------------------------------- session files
@@ -171,7 +186,7 @@ class Installer:
         self.family = family
         self.write_tmp('gvlocs', ' setenv XSOFTDIR XSoft \n setenv GVXDIR GVX \n'
                        ' setenv XNSDIR Comm \n setenv SDSDIR SDS \n')
-        self.write_tmp('mode.dat', f'location:{self.installdir}\nhost:<local_host>\n'
+        self.write_tmp('mode.dat', f'location:/cdrom/{os.path.basename(self.installdir)}\nhost:<local_host>\n'
                        f'xsoft:<NONE>\ntype:{mode_type}\n')
         self.write_tmp('app.dat', f'family: {family}\n')
         self.write_tmp('config.dat', ''.join(l + '\n' for l in config_lines))
@@ -227,8 +242,7 @@ class Installer:
         exe = os.path.join(self.sparc_tools, name)
         if not os.path.exists(exe):
             raise SystemExit(f'translated SPARC tool {name} missing at {exe} (build translator first)')
-        out = subprocess.run([exe], capture_output=True, text=True,
-                             env=dict(os.environ, GVX_ROOT=self.root))
+        out = subprocess.run([exe], capture_output=True, text=True)
         self.log(f'  ran translated SPARC binary XIST/{name} (from {path}): rc={out.returncode}')
         return out.stdout
 
@@ -342,12 +356,9 @@ class Installer:
                     self.symlink(actual, comp)
                 continue
             if typ == 'tstamp':
+                # (made by the first start of the install, with the same tool: gvxctl)
                 if mode != 'upgrade':
-                    out = self.run_sparc_tool('test.o', os.path.join(self.xist, 'test.o'))
-                    os.makedirs(os.path.dirname(self.H(comp)), exist_ok=True)
-                    with open(self.H(comp), 'w') as f:
-                        f.write(out)
-                    self.log(f'  tstamp {comp} = {out.strip()}')
+                    self.log(f'  tstamp {comp}: left to the first start')
                 continue
             if actual == '-':
                 actual = comp
@@ -517,7 +528,7 @@ class Installer:
                     try:
                         os.chown(os.path.join(dp, n), UIDS['xwssysu'], GIDS['xwssysg'], follow_symlinks=False)
                     except PermissionError:
-                        pass   # an install by an ordinary user keeps the user's ownership
+                        self.record_owner(os.path.join(dp, n), UIDS['xwssysu'], GIDS['xwssysg'])
             x11 = '/usr/lib/X11'
             os.makedirs(self.r(x11 + '/app-defaults'), exist_ok=True)
             krsm = self.r(x11 + '/app-defaults/KRSM')
@@ -603,7 +614,7 @@ class Installer:
         elif name == 'scsxpost':
             # the SunOS System V utilities it checks for are provided at activation
             # (/usr/5bin); fixval (the permission list) and 58boot run once the programs
-            # are translated (tools/gvx-services.sh)
+            # are translated (gvxctl)
             # (relative links: they stay inside a relocatable install)
             for link, target in (('/etc/XNSusers', '../opt/XSoft/SDS/system/XNSusers'),
                                  ('/etc/xnsfs/config', '../../opt/XSoft/SDS/system/config')):
@@ -840,6 +851,8 @@ def main():
     ap.add_argument('--cd233', required=True, help='GVX 2.3.3 English/installdir.Solaris')
     ap.add_argument('--license', required=True)
     ap.add_argument('--sparc-tools', required=True, help='dir with translated XIST helper binaries')
+    ap.add_argument('--log', help='the log (default ROOT/mockinstall.log)')
+    ap.add_argument('--owners', help='where to record the owners an ordinary user cannot give')
     ap.add_argument('--uname-r', default='5.6', help='emulated Solaris release (5.6 = Solaris 2.6 path)')
     ap.add_argument('--stage', choices=['all', '21', '233'], default='all')
     ap.add_argument('--no-sds', action='store_true',
@@ -857,9 +870,9 @@ def main():
 
     os.makedirs(a.root, exist_ok=True)
     os.makedirs(os.path.join(a.root, 'opt'), exist_ok=True)
-    logp = os.path.join(a.root, 'mockinstall.log')
-    log = open(logp, 'a')
-    ins = Installer(a.root, a.sparc_tools, a.uname_r, log)
+    log = open(a.log or os.path.join(a.root, 'mockinstall.log'), 'a')
+    owners = open(a.owners, 'w') if a.owners else None
+    ins = Installer(a.root, a.sparc_tools, a.uname_r, log, owners)
     lic = os.path.abspath(a.license)
 
     if a.standalone:

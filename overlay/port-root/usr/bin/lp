@@ -1,0 +1,3 @@
+#!/bin/sh
+# lp: the port's LP print service (the release's port-services/bin/lp)
+exec "$GVX_HOME/releases/${GVX_SESSION%%:*}/port-services/bin/lp" "$@"

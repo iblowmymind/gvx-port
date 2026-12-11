@@ -15,7 +15,7 @@ VFS = os.path.join(os.path.dirname(HERE), 'vfs')
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'tools'))
 import hostcc
 RT_SRC = ['rt_core.c', 'rt_signals.c', 'sol_syscall.c', 'rt_imports.c', 'rt_libc.c', 'rt_modules.c', 'rt_debug.c', 'rt_xnsdev.c', 'rt_tli.c',
-          'rt_fs.c']
+          'rt_fs.c', 'rt_shm.c']
 # libgvxvfs: the guest's view of the file system (vfs/), linked into every program
 VFS_SRC = ['vfs.c', 'vfs_index.c', 'vfs_disk.c', 'sha256.c', 'sha1.c', 'layout.c', 'exec.c', 'pidreg.c', 'accounts.c']
 

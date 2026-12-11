@@ -45,6 +45,9 @@ const char *gvx_layout_path(const struct gvx_layout *L, const char *base, const 
 /* the view of the file system for a session (virtual owner of upper files without
    metadata: uid/gid) */
 struct vfs *gvx_layout_vfs(const struct gvx_layout *L, uint32_t uid, uint32_t gid);
+/* the guest path of a host path of the view (a release layer, an upper directory, a
+   host passthrough): 0, or -1 (ENOENT: not one; ENAMETOOLONG) */
+int gvx_layout_guest_of_host(const struct gvx_layout *L, const char *host, char *out, size_t n);
 /* create the writable directories of the install (data/..., run/..., logs) */
 int gvx_layout_mkdirs(const struct gvx_layout *L);
 

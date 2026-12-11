@@ -43,7 +43,11 @@ TEST(layout_mounts)
     REQUIRE(vfs_resolve(v, "/tmp/a", 0, &r) == 0);
     snprintf(want, sizeof want, "%s/run/tmp/a", F.home);
     CHECK_STREQ(r.host, want);
-    /* the NS volume: data/ns, plain */
+    /* the NS volume: data/ns, plain; there is none until GlobalView makes it */
+    struct vfs_stat vs;
+    CHECK_EQ(vfs_stat(v, "/opt/XSoft/GVX/system/ns", &vs), -1);
+    CHECK_EQ(errno, ENOENT);
+    REQUIRE(vfs_mkdir(v, "/opt/XSoft/GVX/system/ns", 0771) == 0);
     REQUIRE(vfs_mkdir(v, "/opt/XSoft/GVX/system/ns/X.D", 0755) == 0);
     snprintf(want, sizeof want, "%s/data/ns/X.D", F.home);
     struct stat st;
@@ -71,7 +75,39 @@ TEST(layout_mounts)
     /* host passthrough */
     REQUIRE(vfs_resolve(v, "/proc/self", VFS_NOFOLLOW, &r) == 0);
     CHECK_EQ(r.kind, VFS_HOST);
+    /* the X servers' sockets are the host's (x8proxy's, the user's display) */
+    REQUIRE(vfs_resolve(v, "/tmp/.X11-unix/X20", VFS_NOFOLLOW, &r) == 0);
+    CHECK_EQ(r.kind, VFS_HOST);
+    CHECK_STREQ(r.host, "/tmp/.X11-unix/X20");
     vfs_free(v);
+}
+
+TEST(layout_guest_of_host)
+{
+    char h[1200], g[1200];
+    snprintf(h, sizeof h, "%s/releases/r1/root/opt/XSoft/bin", F.home);
+    REQUIRE(gvx_layout_guest_of_host(&F.L, h, g, sizeof g) == 0);
+    CHECK_STREQ(g, "/opt/XSoft/bin");
+    snprintf(h, sizeof h, "%s/releases/r1/root", F.home);
+    REQUIRE(gvx_layout_guest_of_host(&F.L, h, g, sizeof g) == 0);
+    CHECK_STREQ(g, "/");
+    snprintf(h, sizeof h, "%s/data/root/opt/XSoft/GVX/newAppls", F.home);
+    REQUIRE(gvx_layout_guest_of_host(&F.L, h, g, sizeof g) == 0);
+    CHECK_STREQ(g, "/opt/XSoft/GVX/newAppls");
+    snprintf(h, sizeof h, "%s/data/ns/A.D", F.home);
+    REQUIRE(gvx_layout_guest_of_host(&F.L, h, g, sizeof g) == 0);
+    CHECK_STREQ(g, "/opt/XSoft/GVX/system/ns/A.D");
+    snprintf(h, sizeof h, "%s/data/sds/scsx/.gvx~6162", F.home);          /* (an escaped name) */
+    REQUIRE(gvx_layout_guest_of_host(&F.L, h, g, sizeof g) == 0);
+    CHECK_STREQ(g, "/opt/XSoft/SDS/scsx/ab");
+    snprintf(h, sizeof h, "%s/run/tmp/x", F.home);
+    REQUIRE(gvx_layout_guest_of_host(&F.L, h, g, sizeof g) == 0);
+    CHECK_STREQ(g, "/tmp/x");
+    REQUIRE(gvx_layout_guest_of_host(&F.L, "/proc/1", g, sizeof g) == 0);
+    CHECK_STREQ(g, "/proc/1");
+    snprintf(h, sizeof h, "%s/releases/r1/port-root/.gvx-native/opt", F.home);
+    CHECK_EQ(gvx_layout_guest_of_host(&F.L, h, g, sizeof g), -1);
+    CHECK_EQ(gvx_layout_guest_of_host(&F.L, "/usr/lib", g, sizeof g), -1);
 }
 
 static struct vfs *V;
@@ -263,6 +299,7 @@ int main(void)
     lf_init(&F, 1);
     RUN(layout_session_roundtrip);
     RUN(layout_mounts);
+    RUN(layout_guest_of_host);
     V = gvx_layout_vfs(&F.L, 1000, 1000);
     if (!V) { perror("vfs"); return 2; }
     RUN(exec_twin_from_release);

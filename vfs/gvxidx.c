@@ -2,6 +2,8 @@
  * gvxidx - build and inspect libgvxvfs release indexes.
  *
  *   gvxidx build OUT.idx [--attrs FILE] NAME=DIR...   layers bottom first
+ *   gvxidx attrs OUT [--native DIR] [--owners FILE]... NAME=DIR...
+ *                                                     the attributes file of the layers
  *   gvxidx manifest IDX OUT.json [HEAD-JSON]          the manifest of an index
  *   gvxidx dump IDX                                   one line per entry
  *   gvxidx lookup IDX PATH                            one entry
@@ -15,6 +17,7 @@
 static int usage(void)
 {
     fprintf(stderr, "usage: gvxidx build OUT.idx [--attrs FILE] NAME=DIR...\n"
+                    "       gvxidx attrs OUT [--native DIR] [--owners FILE]... NAME=DIR...\n"
                     "       gvxidx manifest IDX OUT.json [HEAD-JSON]\n"
                     "       gvxidx dump IDX\n"
                     "       gvxidx lookup IDX PATH\n"
@@ -61,6 +64,29 @@ int main(int argc, char **argv)
         }
         free(l);
         return 0;
+    }
+    if (!strcmp(cmd, "attrs")) {
+        const char *native = NULL;
+        struct vfs_build_layer *l = calloc((size_t)argc, sizeof *l);
+        const char **own = calloc((size_t)argc, sizeof *own);
+        int n = 0, no = 0;
+        for (int i = 3; i < argc; i++) {
+            if (!strcmp(argv[i], "--native") && i + 1 < argc) { native = argv[++i]; continue; }
+            if (!strcmp(argv[i], "--owners") && i + 1 < argc) { own[no++] = argv[++i]; continue; }
+            char *eq = strchr(argv[i], '=');
+            if (!eq) return usage();
+            *eq = 0;
+            l[n].name = argv[i];
+            l[n].dir = eq + 1;
+            n++;
+        }
+        if (!n) return usage();
+        char err[1024];
+        int r = vfs_attrs_make(argv[2], l, n, native, own, no, err, sizeof err);
+        if (r < 0) fprintf(stderr, "gvxidx: %s\n", err);
+        free(l);
+        free(own);
+        return r < 0;
     }
     if (!strcmp(cmd, "escape")) {
         int r = vfs_disk_escape_tree(argv[2]);

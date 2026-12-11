@@ -126,12 +126,34 @@ void rt_fs_fd_dup(int from, int to)
     rt_fs_fd_closed(to);
     if (fdg[from].g) { fdg[to] = fdg[from]; fdg[to].g = strdup(fdg[from].g); }
 }
+/* a directory descriptor another process opened (PCR's processes pass descriptors to
+   each other): its guest path from its host path */
+static const char *fd_adopt(int fd, struct stat *st)
+{
+    char h[VFS_PATH_MAX], g[VFS_PATH_MAX];
+    if (!rt_layout || fstat(fd, st) < 0 || !S_ISDIR(st->st_mode)) return NULL;
+#if HOST_MACOS
+    if (fcntl(fd, F_GETPATH, h) < 0) return NULL;
+#else
+    char l[64];
+    snprintf(l, sizeof l, "/proc/self/fd/%d", fd);
+    ssize_t k = readlink(l, h, sizeof h - 1);
+    if (k <= 0) return NULL;
+    h[k] = 0;
+#endif
+    if (gvx_layout_guest_of_host(rt_layout, h, g, sizeof g) < 0) return NULL;
+    fd_note(fd, g);
+    if (rt_trace & RT_TR_FILES) rt_log("fd %d: directory %s (from another process)", fd, g);
+    return fdg[fd].g;
+}
+
 /* the guest path of fd, if fd is still the file it was opened as */
 static const char *fd_guest(int fd, struct stat *st)
 {
-    if (fd < 0 || fd >= MAXFD || !fdg[fd].g) return NULL;
     struct stat s;
     if (!st) st = &s;
+    if (fd >= 0 && fd < MAXFD && !fdg[fd].g && rt_vfs) return fd_adopt(fd, st);
+    if (fd < 0 || fd >= MAXFD || !fdg[fd].g) return NULL;
     if (fstat(fd, st) < 0 || st->st_dev != fdg[fd].dev || st->st_ino != fdg[fd].ino) {
         rt_fs_fd_closed(fd);
         return NULL;

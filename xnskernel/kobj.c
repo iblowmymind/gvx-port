@@ -6,6 +6,7 @@
  * with the runtime by section address.
  */
 #include "xnsk.h"
+#include "rt_fs.h"
 
 #define SHT_SYMTAB 2
 #define SHT_RELA 4
@@ -83,7 +84,8 @@ static uint32_t resolve(struct kmod *m, const uint8_t *sym, const char *strtab, 
 
 struct kmod *kobj_load(const char *path)
 {
-    FILE *f = fopen(path, "rb");
+    char hp[1024];
+    FILE *f = rt_fs_host(path, 0, hp, sizeof hp) ? fopen(hp, "rb") : NULL;
     if (!f) { rt_log("kobj: cannot open %s", path); return NULL; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f);

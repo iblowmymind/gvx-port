@@ -1,6 +1,7 @@
 /* layout.c - the install directory and the guest's mount table (see layout.h and the
  * reorganization plan, sections 3.1 and 4.2). */
 #include "layout.h"
+#include "vfs_internal.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,6 +79,7 @@ int gvx_layout_init(struct gvx_layout *L, const char *home, const char *release_
         add(L, "/opt/XSoft/GVX/misc", VFS_VOLATILE, L->run, "misc") < 0 ||
         add(L, "/tmp", VFS_PLAIN, L->run, "tmp") < 0 ||
         add(L, "/var/tmp", VFS_PLAIN, L->run, "tmp") < 0 ||
+        add_host(L, "/tmp/.X11-unix") < 0 ||     /* (X servers: the host's) */
         add(L, "/dev", VFS_DEV, NULL, NULL) < 0 ||
         add(L, "/proc", VFS_HOST, NULL, NULL) < 0)
         return -1;
@@ -128,6 +130,57 @@ struct vfs *gvx_layout_vfs(const struct gvx_layout *L, uint32_t uid, uint32_t gi
     return vfs_new(&p);
 }
 
+/* is host below dir: the rest (after the slash, "" for dir itself), or NULL */
+static const char *below(const char *host, const char *dir)
+{
+    size_t l = strlen(dir);
+    if (!l || strncmp(host, dir, l) || (host[l] && host[l] != '/')) return NULL;
+    return host[l] ? host + l + 1 : host + l;
+}
+
+int gvx_layout_guest_of_host(const struct gvx_layout *L, const char *host, char *out, size_t n)
+{
+    char best[VFS_PATH_MAX] = "", lay[VFS_PATH_MAX];
+    size_t bestlen = 0;
+    const char *guest_at = NULL, *rest = NULL;
+    /* the release's layers and the generated files: the guest's root */
+    static const char *const layers[] = {"root", "variants/sds", "port-root", NULL};
+    for (int i = 0; layers[i]; i++) {
+        if (snprintf(lay, sizeof lay, "%s/%s", L->release, layers[i]) >= (int)sizeof lay) continue;
+        const char *r = below(host, lay);
+        if (r && strlen(lay) > bestlen) {
+            if (i == 2 && !strncmp(r, VFS_NATIVE_DIR, strlen(VFS_NATIVE_DIR))) continue;
+            bestlen = strlen(lay); guest_at = "/"; rest = r;
+        }
+    }
+    const char *r = below(host, L->gen);
+    if (r && strlen(L->gen) > bestlen) { bestlen = strlen(L->gen); guest_at = "/"; rest = r; }
+    /* the mounts' upper directories (host mounts: the same path) */
+    for (int i = 0; i < L->nmounts; i++) {
+        const struct vfs_mount *m = &L->mounts[i];
+        if (m->kind == VFS_DEV || m->kind == VFS_FILE) continue;
+        const char *dir = m->kind == VFS_HOST ? m->guest : m->upper;
+        if (!dir || !(r = below(host, dir)) || strlen(dir) <= bestlen) continue;   /* (the first of equals: /tmp) */
+        bestlen = strlen(dir); guest_at = m->guest; rest = r;
+    }
+    if (!guest_at) { errno = ENOENT; return -1; }
+    /* the rest, component by component, with escaped names decoded */
+    snprintf(best, sizeof best, "%s", strcmp(guest_at, "/") ? guest_at : "");
+    char comp[VFS_PATH_MAX], name[VFS_PATH_MAX];
+    while (*rest) {
+        const char *e = strchr(rest, '/');
+        size_t cl = e ? (size_t)(e - rest) : strlen(rest);
+        snprintf(comp, sizeof comp, "%.*s", (int)cl, rest);
+        if (!vfs_name_decode(comp, name, sizeof name)) snprintf(name, sizeof name, "%s", comp);
+        size_t bl = strlen(best);
+        if (snprintf(best + bl, sizeof best - bl, "/%s", name) >= (int)(sizeof best - bl)) { errno = ENAMETOOLONG; return -1; }
+        rest = e ? e + 1 : rest + cl;
+    }
+    if (!*best) snprintf(best, sizeof best, "/");
+    if (snprintf(out, n, "%s", best) >= (int)n) { errno = ENAMETOOLONG; return -1; }
+    return 0;
+}
+
 static int mkdirs(const char *p, mode_t mode)
 {
     char d[VFS_PATH_MAX];
@@ -143,7 +196,9 @@ static int mkdirs(const char *p, mode_t mode)
 
 int gvx_layout_mkdirs(const struct gvx_layout *L)
 {
-    static const char *const data[] = {"root", "ns", "desktops", "printing", "sds", "port-services", NULL};
+    /* (not ns: GlobalView makes its system volume at the first start, when there is none;
+       an empty one is a damaged volume to it) */
+    static const char *const data[] = {"root", "desktops", "printing", "sds", "port-services", NULL};
     static const char *const run[] = {"tmp", "misc", "gen", "pids", "locks", "shm", NULL};
     char p[VFS_PATH_MAX];
     for (int i = 0; data[i]; i++)

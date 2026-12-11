@@ -4,9 +4,10 @@
  * Random operation sequences are applied to (a) the VFS over the layered fixture of
  * tests/unit/vfs_fixture.h and (b) a plain host directory that starts as a copy of the
  * merged view (all of it but /dev and the host mount).  After every step the return codes (and errno) must match, and so must the
- * trees under the directories the step touched; every 64 steps the whole tree is compared.
+ * trees under the directories the step touched; every 64 steps (--every N, or VFS_FUZZ_EVERY;
+ * 1 is after every step) the whole tree is compared.
  *
- *   vfs-fuzz [--steps N] [--seed S] [--casefold on|off] [--verbose]
+ *   vfs-fuzz [--steps N] [--seed S] [--casefold on|off] [--every N] [--verbose]
  *
  * Kept within what a Solaris program on a POSIX file system would see the same way on
  * both sides: symbolic links are relative and stay inside the tree, chmod keeps the owner's
@@ -399,15 +400,18 @@ int main(int argc, char **argv)
     long steps = 10000;
     unsigned long long seed = 1;
     int casefold = VFS_CASEFOLD_OFF;
+    long every = getenv("VFS_FUZZ_EVERY") ? atol(getenv("VFS_FUZZ_EVERY")) : 64;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--steps") && i + 1 < argc) steps = atol(argv[++i]);
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--casefold") && i + 1 < argc) {
             const char *c = argv[++i];
             casefold = !strcmp(c, "on") ? VFS_CASEFOLD_ON : !strcmp(c, "off") ? VFS_CASEFOLD_OFF : VFS_CASEFOLD_AUTO;
-        } else if (!strcmp(argv[i], "--verbose")) verbose = 1;
-        else { fprintf(stderr, "usage: vfs-fuzz [--steps N] [--seed S] [--casefold on|off|auto] [--verbose]\n"); return 2; }
+        } else if (!strcmp(argv[i], "--every") && i + 1 < argc) every = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--verbose")) verbose = 1;
+        else { fprintf(stderr, "usage: vfs-fuzz [--steps N] [--seed S] [--casefold on|off|auto] [--every N] [--verbose]\n"); return 2; }
     }
+    if (every < 1) every = 1;
     rng_state = seed * 0x9E3779B97F4A7C15ull + 1;
     long done = 0;
     while (done < steps) {
@@ -429,7 +433,7 @@ int main(int argc, char **argv)
         for (long i = 0; i < chunk; i++) {
             step = done + i;
             one_step();
-            if ((step & 63) == 63) compare_all();
+            if ((step + 1) % every == 0) compare_all();
             if ((step & 1023) == 1023) {   /* a new process's view: all state is on disk */
                 vfs_free(V);
                 V = fx_open(&F, casefold);
@@ -440,7 +444,7 @@ int main(int argc, char **argv)
         vfs_free(V);
         fx_cleanup(&F);
     }
-    printf("vfs-fuzz: %ld steps clean (seed %llu, casefold %s)\n", steps, seed,
-           casefold == VFS_CASEFOLD_ON ? "on" : casefold == VFS_CASEFOLD_OFF ? "off" : "auto");
+    printf("vfs-fuzz: %ld steps clean (seed %llu, casefold %s, whole tree every %ld)\n", steps, seed,
+           casefold == VFS_CASEFOLD_ON ? "on" : casefold == VFS_CASEFOLD_OFF ? "off" : "auto", every);
     return 0;
 }

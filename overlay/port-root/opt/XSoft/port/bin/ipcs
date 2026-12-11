@@ -1,0 +1,15 @@
+#!/bin/sh
+# Solaris ipcs(1) output format ("T ID KEY MODE OWNER GROUP ..."), as parsed by XWSScript
+[ -d /proc/sysvipc ] || exec /usr/bin/ipcs "$@"   # BSD (macOS) ipcs prints the Solaris format
+echo "IPC status from <running system> as of `date`"
+echo "T         ID      KEY        MODE        OWNER    GROUP"
+echo "Shared Memory:"
+awk 'NR>1 {printf "m %10d 0x%08x --rw-rw-rw- %8s %8s %d\n", $2, $1, $8, $9, $4}' /proc/sysvipc/shm |
+while read t id key mode uid gid sz; do
+    echo "$t $id $key $mode `getent passwd $uid | cut -d: -f1` `getent group $gid | cut -d: -f1` $sz"
+done
+echo "Semaphores:"
+awk 'NR>1 {printf "s %10d 0x%08x --ra-ra-ra- %8s %8s %d\n", $2, $1, $5, $6, $4}' /proc/sysvipc/sem |
+while read t id key mode uid gid n; do
+    echo "$t $id $key $mode `getent passwd $uid | cut -d: -f1` `getent group $gid | cut -d: -f1` $n"
+done

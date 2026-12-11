@@ -310,7 +310,9 @@ def main():
     except OSError:
         pass
     threading.Thread(target=watch_drop, args=(drop,), daemon=True).start()
-    threading.Thread(target=watch_session, daemon=True).start()
+    if not os.environ.get('GVX_SUPERVISED'):
+        # gvxctl stops a supervised printer itself, with the rest of the session
+        threading.Thread(target=watch_session, daemon=True).start()
     log(f'virtual LaserJet on {dev}')
     for f in sorted(os.listdir(d)):
         if f.startswith('spool-') and f.endswith('.pcl'):

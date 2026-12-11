@@ -15,7 +15,7 @@ CPPFLAGS += -Itests/unit -Ivfs -D_GNU_SOURCE
 UNAME_S := $(shell uname -s)
 
 # libgvxvfs: the guest's view of the file system (vfs/vfs.h)
-VFS_SRC := vfs/vfs.c vfs/vfs_index.c vfs/vfs_disk.c vfs/sha256.c vfs/sha1.c vfs/layout.c vfs/exec.c vfs/pidreg.c vfs/accounts.c
+VFS_SRC := vfs/vfs.c vfs/vfs_index.c vfs/vfs_disk.c vfs/sha256.c vfs/sha1.c vfs/layout.c vfs/exec.c vfs/pidreg.c vfs/accounts.c vfs/attrs.c
 VFS_HDR := vfs/vfs.h vfs/vfs_internal.h vfs/sha256.h vfs/layout.h vfs/exec.h vfs/pidreg.h vfs/accounts.h
 VFS_OBJ := $(VFS_SRC:%.c=$(OUT)/%.o)
 LIBVFS  := $(OUT)/vfs/libgvxvfs.a
@@ -30,8 +30,13 @@ BRIDGE_LDFLAGS := -shared -ldl
 endif
 
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
-         $(OUT)/tests/test_pidreg $(OUT)/tests/test_bridge $(OUT)/tests/test_rtfs
-PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(BRIDGE)
+         $(OUT)/tests/test_pidreg $(OUT)/tests/test_bridge $(OUT)/tests/test_rtfs \
+         $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm
+PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(BRIDGE) $(OUT)/bin/gvxctl
+
+# gvxctl: the session supervisor
+GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
+GVXCTL_HDR := gvxctl/gvxctl.h
 
 all: $(LIBVFS) $(PROGS)
 
@@ -59,6 +64,18 @@ $(OUT)/tests/test_exec: tests/unit/test_exec.c tests/unit/layout_fixture.h tests
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
 
+$(OUT)/bin/gvxctl: $(GVXCTL_SRC) $(GVXCTL_HDR) $(LIBVFS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Igvxctl $(CFLAGS) $(WFLAGS) -o $@ $(GVXCTL_SRC) $(LIBVFS)
+
+$(OUT)/tests/test_config: tests/unit/test_config.c gvxctl/config.c $(GVXCTL_HDR) tests/unit/harness.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Igvxctl $(CFLAGS) $(WFLAGS) -o $@ $< gvxctl/config.c
+
+$(OUT)/tests/test_attrs: tests/unit/test_attrs.c tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
+
 $(OUT)/tests/test_pidreg: tests/unit/test_pidreg.c tests/unit/harness.h $(LIBVFS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
@@ -72,6 +89,11 @@ $(OUT)/tests/test_rtfs: tests/unit/test_rtfs.c runtime/rt_fs.c runtime/rt_fs.h r
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -Iruntime $(CFLAGS) $(WFLAGS) -o $@ $< runtime/rt_fs.c $(LIBVFS)
 
+# the runtime's shared memory, compiled alone over a small guest window
+$(OUT)/tests/test_shm: tests/unit/test_shm.c runtime/rt_shm.c runtime/rt.h runtime/rt_fs.h runtime/host.h tests/unit/harness.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -Iruntime $(CFLAGS) $(WFLAGS) -o $@ $< runtime/rt_shm.c
+
 $(OUT)/tests/vfs-fuzz: tests/vfs-fuzz/fuzz.c tests/unit/vfs_fixture.h $(LIBVFS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
@@ -82,6 +104,12 @@ FUZZ_STEPS ?= 1000000
 fuzz: $(OUT)/tests/vfs-fuzz
 	$< --steps $(FUZZ_STEPS) --seed 11 --casefold off
 	$< --steps $(FUZZ_STEPS) --seed 12 --casefold on
+
+# the whole tree compared after every step (slow: FUZZ_EVERY_STEPS steps per case mode)
+FUZZ_EVERY_STEPS ?= 20000
+fuzz-every: $(OUT)/tests/vfs-fuzz
+	$< --steps $(FUZZ_EVERY_STEPS) --seed 21 --casefold off --every 1
+	$< --steps $(FUZZ_EVERY_STEPS) --seed 22 --casefold on --every 1
 
 $(OUT)/tests/test_nofile: tests/unit/test_nofile.c runtime/rt_nofile.h tests/unit/harness.h
 	@mkdir -p $(dir $@)
@@ -101,4 +129,4 @@ test: $(TESTS) $(OUT)/tests/vfs-fuzz
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all test clean fuzz
+.PHONY: all test clean fuzz fuzz-every
