@@ -414,8 +414,7 @@ the sources use, in groups, and fails on an unlisted one.  Set by the user: `GVX
 "Runtime debugging aids".  The build's (`GVX_CC_LAUNCHER`, `GVX_CFLAGS`, `GVX_RTOBJ`, the mock
 install's `GVX_STANDALONE`, `GVX_XNS_DOMAIN`, `GVX_XNS_ORG`, `GVX_PRINTER_MODEL`) and the
 session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`).  Kept until their feature goes: the
-`local` network (`GVX_XNS_ETHER`, `GVX_XNS_ETHER_DIR`) and the Python printing tools
-(`GVX_PRINT_DIR`, `GVX_PRINT_KEEP_PCL`, `GVX_LP_KEEP`, `GVX_PSFONTS`).
+Python printing tools (`GVX_PRINT_DIR`, `GVX_PRINT_KEEP_PCL`, `GVX_LP_KEEP`, `GVX_PSFONTS`).
 
 ## File Service with a Clearinghouse
 
@@ -429,11 +428,34 @@ with descriptors: vfs/redirect.c keeps the guest path of every descriptor it ope
 duplicates included).
 
 Open: Add File Drawer stops at "Owner's name" with "User, alias, or group name could not be
-validated" for `Admin` and `Admin:Home:Xerox`.  The validation is a PEX exchange of
-tihelper (`/dev/pextim`) that gets no answer: five `t_rcvuderr` with error 0x8000003E
-(ETIME), three seconds apart.  p10.v5 logs "Server is attached to network number: 0" and
-"Server entry validation failed" the same way, while the Clearinghouse is on network 1 and
-the Courier (SPP) calls of 58adm work.  To be followed with the network work (NetHub).
+validated" for `Admin` and `Admin:Home:Xerox`.  What a traced session (`GVX_TRACE=files`)
+shows: tihelper's first PEX request goes as a broadcast to network 0 (`t_sndudata` to
+`00000000 ffffffffffff`, socket 0x14) and xpe never passes it on (no `le` transmit, no
+delivery to the router client), so it ends in `T_UDERROR_IND` 0x8000003E after three
+seconds, twice.  tihelper then asks the host address of the session (network 1, socket
+0x14) directly and gets answers from GlobalView's Clearinghouse: the lookup of
+`Xerox/Home/Admin` returns the name.  After that an XNS ioctl (0x4307 on the PEX stream)
+returns nothing, and the validation fails all the same.  58adm's side was not traced.
+xnsstart now gets the network number of the Genesis file (`-n`), so p10 logs "Server is
+attached to network number: 1" (it said 0); its "Server entry validation failed" at start
+comes before the Clearinghouse is up and is expected.
+
+## Network (NetHub)
+
+xnskernel's backends are `nethub` (the default) and `pcap`; the directory-backed `local`
+network is gone (with `/tmp/.gvx-ether`).  `nethub/nethub.c` is the bundled hub, a
+single-threaded poll() loop with the protocol of the Dodo project's NetHub
+(github.com/devhawala/dodo, BSD-3-Clause): a 2-byte big-endian length and the frame, sent
+to every other client and never echoed; a length of 0 or above 1514 is skipped without
+dropping the client, and a client that does not read loses frames (64 KB queue) instead of
+holding up the others.  With `[nethub] server = "on"` gvxctl starts it (`-l listen -p port
+-r fd`: it writes the port to fd once it listens) before xnskernel, as the session's service
+`nethub` (logs/nethub.log); exit status 3 means the port is taken, and gvxctl then joins
+that hub as a client.  xnskernel (`xnskernel/nethub_frame.h`) pads frames to 60 bytes and
+does not send one longer than `max_frame` (1024 by default, the size the Dodo hub
+forwards); it logs such drops and the largest frame sent and received so far.
+tests/unit/test_nethub.c runs the hub: fan-out without echo, bad lengths, split frames,
+clients leaving, the port taken, and the framing with max_frame 1024 and 1514.
 
 ## Online help (Dec 5)
 The GVX Online Help button (a CUSP button: `EXECUTE UNIX '/online/online'`) runs the

@@ -22,8 +22,8 @@ LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
          $(OUT)/tests/test_pidreg $(OUT)/tests/test_rtfs \
-         $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh
-PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh
+         $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh $(OUT)/tests/test_nethub
+PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh $(OUT)/bin/nethub
 
 # gvxctl: the session supervisor
 GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c
@@ -72,6 +72,15 @@ $(OUT)/tests/test_attrs: tests/unit/test_attrs.c tests/unit/vfs_fixture.h tests/
 $(OUT)/tests/test_pidreg: tests/unit/test_pidreg.c tests/unit/harness.h $(LIBVFS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
+
+# nethub: the virtual Ethernet segment between installs
+$(OUT)/bin/nethub: nethub/nethub.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WFLAGS) -o $@ $<
+
+$(OUT)/tests/test_nethub: tests/unit/test_nethub.c tests/unit/harness.h $(OUT)/bin/nethub
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DNETHUB_BIN='"$(OUT)/bin/nethub"' -o $@ $<
 
 $(OUT)/tests/test_gvsh: tests/unit/test_gvsh.c tests/unit/layout_fixture.h tests/unit/vfs_fixture.h tests/unit/harness.h $(LIBVFS) $(GVSH)
 	@mkdir -p $(dir $@)

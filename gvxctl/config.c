@@ -26,7 +26,7 @@ const char gvx_cfg_default_text[] =
     "geometry = \"\"              # the GlobalView window, WIDTHxHEIGHT (default: the screen's)\n"
     "\n"
     "[network]\n"
-    "backend = \"pcap\"           # pcap | nethub | local (between the installs on this computer)\n"
+    "backend = \"nethub\"         # nethub (the installs on this computer, and others' hubs) | pcap\n"
     "\n"
     "[nethub]\n"
     "host = \"localhost\"\n"
@@ -75,7 +75,7 @@ static const struct key keys[] = {
     {"display", "display", K_STR, F(display), NULL, 0, 0},
     {"display", "mode", K_STR, F(display_mode), "auto|no", 0, 0},
     {"display", "geometry", K_STR, F(geometry), NULL, 0, 0},
-    {"network", "backend", K_STR, F(backend), "pcap|nethub|local", 0, 0},
+    {"network", "backend", K_STR, F(backend), "nethub|pcap", 0, 0},
     {"nethub", "host", K_STR, F(nethub_host), NULL, 0, 0},
     {"nethub", "port", K_INT, F(nethub_port), NULL, 1, 65535},
     {"nethub", "server", K_STR, F(nethub_server), "on|off", 0, 0},
@@ -110,7 +110,7 @@ static void defaults(struct gvx_cfg *c)
     snprintf(c->keyboard, sizeof c->keyboard, "auto");
     snprintf(c->timezone, sizeof c->timezone, "auto");
     snprintf(c->display_mode, sizeof c->display_mode, "auto");
-    snprintf(c->backend, sizeof c->backend, "pcap");
+    snprintf(c->backend, sizeof c->backend, "nethub");
     snprintf(c->nethub_host, sizeof c->nethub_host, "localhost");
     c->nethub_port = 3333;
     snprintf(c->nethub_server, sizeof c->nethub_server, "on");

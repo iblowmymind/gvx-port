@@ -25,7 +25,7 @@ TEST(defaults)
     CHECK_EQ(c.nethub_max_frame, 1024);
     CHECK_STREQ(c.domain, "Home");
     CHECK_STREQ(c.organization, "Xerox");
-    CHECK_STREQ(c.backend, "pcap");
+    CHECK_STREQ(c.backend, "nethub");
     /* the default text is the defaults */
     struct gvx_cfg d;
     CHECK_EQ(load_text(gvx_cfg_default_text, &d, err, sizeof err), 0);
@@ -58,6 +58,8 @@ TEST(errors)
     CHECK_EQ(load_text("[xns]\ndomain = Home\n", &c, err, sizeof err), -1);
     CHECK_EQ(load_text("[session]\nvps = x\n", &c, err, sizeof err), -1);
     CHECK_EQ(load_text("[network]\nbackend = \"token-ring\"\n", &c, err, sizeof err), -1);
+    /* the local backend is gone */
+    CHECK_EQ(load_text("[network]\nbackend = \"local\"\n", &c, err, sizeof err), -1);
     CHECK_EQ(load_text("[nethub]\nmax_frame = 9000\n", &c, err, sizeof err), -1);
     CHECK_EQ(load_text("sds = true\n", &c, err, sizeof err), -1);
 }

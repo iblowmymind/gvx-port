@@ -16,6 +16,7 @@
 #include "xnsproto.h"
 #include "rt_fs.h"
 #include "layout.h"
+#include "nethub_frame.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -735,29 +736,28 @@ static uint32_t le_open(CPU *C)
     RETURN(0);
 }
 static uint32_t le_close(CPU *C) { struct leep *e = le_ep(A(0)); if (e) e->used = 0; RETURN(0); }
-/* The segment: le's frames reach the other XNS hosts (GlobalView instances) on this
-   machine.  Each xnskernel binds a datagram socket named after its MAC address in a shared
-   directory ($GVX_XNS_ETHER_DIR, default /tmp/.gvx-ether); a frame {dst[6] src[6] sap[2]
-   payload} goes to the destination's socket, a broadcast or multicast to every socket there.
-   GVX_XNS_ETHER=off keeps the segment to this host alone. */
+/* The segment: le's frames reach the other XNS hosts through one of two backends, a NetHub
+   (the default) or a host Ethernet interface (pcap). */
 static int ether_fd = -1;
-static char ether_dir[256], ether_me[300];
+/* the largest frame sent and received in this session (logged when it grows) */
+static size_t ether_max_tx, ether_max_rx;
 
-/* The NetHub backend (Dodo's virtual Ethernet, github.com/devhawala/dodo): instead of the
-   directory segment, every frame goes over one TCP connection to a NetHub, which relays it
-   to the other machines attached there.  On the wire each frame is a 2-byte big-endian
+/* The NetHub backend (the default; the virtual Ethernet of the dodo project,
+   github.com/devhawala/dodo, and the port's own nethub): every frame goes over one TCP
+   connection to a NetHub, which relays it to the other hosts attached there (gvxctl starts
+   one on this computer for the installs here).  On the wire each frame is a 2-byte big-endian
    length followed by the raw Ethernet frame {dst[6] src[6] type[2] payload}.
    Configured by the arguments -b nethub -H HOST -P PORT -M MAX_FRAME (see net_option).
    A hub that is not there (yet, or any more) is tried again every few seconds.  Frames
    longer than max_frame are not sent (and logged): the default, 1024, is the size Dodo's
    hub is compatible with; hubs that forward full Ethernet frames take max_frame = 1514. */
-static int nethub_on, nethub_fd = -1, nethub_port = 3333, nethub_max_frame = 1024;
+static int nethub_on = 1, nethub_fd = -1, nethub_port = 3333, nethub_max_frame = 1024;
 static char nethub_host[256] = "localhost";
 static uint8_t nethub_buf[4096];
 static size_t nethub_have;
 static time_t nethub_next_try;
 
-/* The pcap backend (the default): le is a station on a real Ethernet.  Frames are
+/* The pcap backend: le is a station on a real Ethernet.  Frames are
    captured from and injected into a host interface through the packet capture library
    (libpcap; Npcap is the same interface), loaded at run time so that neither building nor
    running needs it.  le keeps its own station address, so the interface is opened
@@ -765,7 +765,7 @@ static time_t nethub_next_try;
        -b pcap -i en0                  (default: the first interface that is up, not loopback)
    Capturing needs the right to open the interface (root, CAP_NET_RAW, or access to
    /dev/bpf*); without it, or without the library, xnskernel does not start. */
-static int raw_on = 1;
+static int raw_on;
 static char raw_if[64];
 static void *raw_pc;
 struct raw_hdr { struct timeval ts; uint32_t caplen, len; };
@@ -831,7 +831,7 @@ static int raw_start(void)
 }
 
 /* the network settings, from the command line (gvxctl passes config/gvx-port.toml's):
-       -b pcap|nethub|local    the backend (default pcap)
+       -b nethub|pcap          the backend (default nethub)
        -i INTERFACE            pcap: the host interface
        -H HOST -P PORT         nethub: the hub
        -M BYTES                nethub: the largest frame sent (64 to 1514)
@@ -842,9 +842,8 @@ static int net_option(const char *o, const char *v)
 {
     if (!strcmp(o, "-b")) {
         if (!strcmp(v, "nethub")) nethub_on = 1, raw_on = 0;
-        else if (!strcmp(v, "local")) nethub_on = raw_on = 0;
         else if (!strcmp(v, "pcap")) nethub_on = 0, raw_on = 1;
-        else { rt_log("xnsk: unknown network backend \"%s\" (pcap, nethub or local)", v); return -1; }
+        else { rt_log("xnsk: unknown network backend \"%s\" (nethub or pcap)", v); return -1; }
     } else if (!strcmp(o, "-i")) {
         snprintf(raw_if, sizeof raw_if, "%s", v);
     } else if (!strcmp(o, "-H")) {
@@ -917,20 +916,16 @@ static void nethub_connect(void)
 }
 static void nethub_tx(const uint8_t *f, size_t n)
 {
-    uint8_t b[2 + 1600];
-    if (n > (size_t)nethub_max_frame || n > 1514) {
+    uint8_t b[2 + 1514];
+    size_t len = nethub_encode(b, f, n, nethub_max_frame);
+    if (!len) {
         static unsigned dropped;
         if (dropped++ < 10) rt_log("xnsk: nethub: a %zu-byte frame is longer than max_frame %d: not sent", n, nethub_max_frame);
         return;
     }
-    if (n < 60) { memset(b + 2 + n, 0, 60 - n); }   /* the Ethernet minimum */
-    memcpy(b + 2, f, n);
-    if (n < 60) n = 60;
-    b[0] = n >> 8; b[1] = n;
     size_t off = 0;
-    n += 2;
-    while (off < n) {
-        ssize_t w = send(nethub_fd, b + off, n - off, 0);
+    while (off < len) {
+        ssize_t w = send(nethub_fd, b + off, len - off, 0);
         if (w > 0) { off += (size_t)w; continue; }
         if (w < 0 && errno == EINTR) continue;
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
@@ -946,44 +941,14 @@ static void nethub_tx(const uint8_t *f, size_t n)
 
 static void ether_open(void)
 {
-    rt_log("xnsk: network backend %s", nethub_on ? "nethub" : raw_on ? "pcap" : "local");
+    rt_log("xnsk: network backend %s", nethub_on ? "nethub" : "pcap");
     if (nethub_on) { nethub_connect(); return; }   /* the hub is the whole segment */
-    if (raw_on) {
-        if (!raw_start()) {
-            rt_log("xnsk: the pcap network backend cannot start (see [network] in config/gvx-port.toml)");
-            _exit(1);
-        }
-        rt_log("xnsk: le attached to Ethernet %s as %02x%02x%02x%02x%02x%02x", raw_if,
-               le_mac[0], le_mac[1], le_mac[2], le_mac[3], le_mac[4], le_mac[5]);
-        return;
+    if (!raw_start()) {
+        rt_log("xnsk: the pcap network backend cannot start (see [network] in config/gvx-port.toml)");
+        _exit(1);
     }
-    const char *m = getenv("GVX_XNS_ETHER");
-    if (m && !strcmp(m, "off")) return;
-    const char *d = getenv("GVX_XNS_ETHER_DIR");
-    snprintf(ether_dir, sizeof ether_dir, "%s", d && *d ? d : "/tmp/.gvx-ether");
-    mkdir(ether_dir, 01777);
-    chmod(ether_dir, 01777);
-    snprintf(ether_me, sizeof ether_me, "%s/%02x%02x%02x%02x%02x%02x", ether_dir,
-             le_mac[0], le_mac[1], le_mac[2], le_mac[3], le_mac[4], le_mac[5]);
-    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
-    if (fd < 0) return;
-    struct sockaddr_un sa = {.sun_family = AF_UNIX};
-    snprintf(sa.sun_path, sizeof sa.sun_path, "%s", ether_me);
-    unlink(ether_me);
-    if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0) { close(fd); return; }
-    chmod(ether_me, 0666);
-    int sz = 1 << 20;
-    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-    ether_fd = fd;
-    rt_log("xnsk: le segment %s", ether_me);
-}
-static void ether_send_to(const char *path, const uint8_t *f, size_t n)
-{
-    struct sockaddr_un sa = {.sun_family = AF_UNIX};
-    snprintf(sa.sun_path, sizeof sa.sun_path, "%s", path);
-    if (sendto(ether_fd, f, n, 0, (struct sockaddr *)&sa, sizeof sa) < 0 && (errno == ECONNREFUSED || errno == ENOENT))
-        unlink(path);                         /* a host that is gone */
+    rt_log("xnsk: le attached to Ethernet %s as %02x%02x%02x%02x%02x%02x", raw_if,
+           le_mac[0], le_mac[1], le_mac[2], le_mac[3], le_mac[4], le_mac[5]);
 }
 static void ether_tx(const uint8_t *dst, uint32_t sap, uint32_t data)
 {
@@ -997,30 +962,16 @@ static void ether_tx(const uint8_t *dst, uint32_t sap, uint32_t data)
         memcpy(f + n, G2H(LD32(b + B_RPTR)), len);
         n += len;
     }
+    if (n > ether_max_tx) { ether_max_tx = n; rt_log("xnsk: largest frame sent so far: %u bytes", n); }
     if (nethub_on) { nethub_tx(f, n); return; }
     if (raw_pc) {
         if (n < 60) { memset(f + n, 0, 60 - n); n = 60; }   /* the Ethernet minimum */
         if (raw_inject(raw_pc, f, n) < 0 && (rt_trace & TR_FILES)) rt_log("xnsk: pcap %s: send failed", raw_if);
-        return;
-    }
-    if (dst[0] & 1) {
-        DIR *d = opendir(ether_dir);
-        struct dirent *de;
-        char path[600];
-        while (d && (de = readdir(d))) {
-            if (strlen(de->d_name) != 12) continue;
-            snprintf(path, sizeof path, "%s/%s", ether_dir, de->d_name);
-            if (strcmp(path, ether_me)) ether_send_to(path, f, n);
-        }
-        if (d) closedir(d);
-    } else {
-        char path[600];
-        snprintf(path, sizeof path, "%s/%02x%02x%02x%02x%02x%02x", ether_dir, dst[0], dst[1], dst[2], dst[3], dst[4], dst[5]);
-        ether_send_to(path, f, n);
     }
 }
 static void ether_frame(const uint8_t *f, size_t n)
 {
+    if (n > ether_max_rx) { ether_max_rx = n; rt_log("xnsk: largest frame received so far: %zu bytes", n); }
     if (n < 14 || (!(f[0] & 1) && memcmp(f, le_mac, 6))) return;
     uint32_t sap = f[12] << 8 | f[13];
     if (rt_trace & TR_FILES && n >= 14 + 30) {
@@ -1070,11 +1021,7 @@ static void ether_rx(void)
             if (idp >= 30 && 14 + idp < n) n = 14 + idp;
             ether_frame(d, n);
         }
-        return;
     }
-    uint8_t f[1600];
-    ssize_t n;
-    while ((n = recv(ether_fd, f, sizeof f, MSG_DONTWAIT)) >= 14) ether_frame(f, (size_t)n);   /* (drain; never wait here) */
 }
 
 static uint32_t le_rput(CPU *C) { k_putnext(A(0), A(1)); RETURN(0); }

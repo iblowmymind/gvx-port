@@ -89,7 +89,7 @@ mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_s
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
     { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/tools \
-        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
+        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/nethub "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
         -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
 }
 # a compiler cache, if one is installed (GVX_CC_LAUNCHER= turns it off)
@@ -221,7 +221,7 @@ fi
 # the port's own programs (make rebuilds what changed)
 cp "$BUILD/tools/test.o" "$STAGE/port-services/bin/xist-timestamp"
 make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null
-cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$STAGE/port-services/bin/"
+cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$BUILD/make/bin/nethub" "$STAGE/port-services/bin/"
 [ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
     $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
 # the Solaris static-library members PCR's symbol search needs (tools/mksunlib.py)
