@@ -198,6 +198,28 @@ TEST(session_listing)
     CHECK_EQ(count, 8);         /* . .. cscript notwin pinned plain prog script.sh */
     close(fd);
     rt_fs_fd_closed(fd);
+    /* a descriptor another of the guest's processes opened and passed over: the
+       directory of one layer, listed as the view's directory */
+    fd = open(lfp(&F, "releases/r1/root/opt/XSoft/bin"), O_RDONLY | O_DIRECTORY);
+    REQUIRE(fd >= 0);
+    CHECK_STREQ(rt_fs_fd_path(fd), "/opt/XSoft/bin");
+    pos = 0;
+    count = 0;
+    while ((r = rt_fs_getdents(fd, buf, sizeof buf, &pos)) > 0)
+        for (long o = 0; o < r;) {
+            unsigned short reclen;
+            memcpy(&reclen, buf + o + 16, 2);
+            count++;
+            o += reclen;
+        }
+    CHECK_EQ(count, 8);
+    close(fd);
+    rt_fs_fd_closed(fd);
+    /* a plain file the runtime did not open stays unknown */
+    fd = open(lfp(&F, "releases/r1/root/opt/XSoft/etc/conf"), O_RDONLY);
+    REQUIRE(fd >= 0);
+    CHECK(rt_fs_fd_path(fd) == NULL);
+    close(fd);
 }
 
 TEST(session_dbm)

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-prebuild_ns.py ROOT [--jobs N] - translate the SPARC programs GlobalView keeps inside its NS
-volume (helpers applications start, such as the font rasterizer) ahead of time.
+prebuild_ns.py ROOT --cache DIR [--jobs N] [--which APPLICATION] - translate the SPARC programs GlobalView keeps
+inside its NS volume (helpers applications start, such as the font rasterizer) ahead of time.
 
-tools/sparcexec translates such a program the first time it runs and caches the result as
-<native>/exec-<sha1 of the file>; this fills that cache, so an install needs no compiler
-when GlobalView starts them.  The programs are found inside the applications waiting in
+The exec dispatch (vfs/exec.c) runs such a program from a release's native-cache/exec/<sha1
+of the file>, and translates it the first time it runs when it is not there; this fills
+that cache (DIR), so an install needs no compiler when GlobalView starts them.  The programs are found inside the applications waiting in
 newAppls (GlobalView copies them into the NS volume the first time it starts: the NS file is
 the embedded program, byte for byte) and in the NS volume, if there is one.
 """
@@ -49,10 +49,20 @@ def embedded_execs(p):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('root')
+    ap.add_argument('--cache', required=True)
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument('--which', metavar='APPLICATION',
+                    help='only print the cache name of the one program inside this application of newAppls')
     a = ap.parse_args()
     root = os.path.abspath(a.root)
-    native = os.path.join(root, 'opt/XSoft/GVX/native')
+    native = os.path.abspath(a.cache)
+    if a.which:
+        imgs = list(embedded_execs(os.path.join(root, 'opt/XSoft/GVX/newAppls', a.which)))
+        if len(imgs) != 1:
+            sys.exit(f'{a.which}: {len(imgs)} programs inside, expected one')
+        print(hashlib.sha1(imgs[0]).hexdigest())
+        return
+    os.makedirs(native, exist_ok=True)
     todo = {}
     gvx = os.path.join(root, 'opt/XSoft/GVX')
     for top in ('system/ns', 'newAppls'):
@@ -63,13 +73,13 @@ def main():
                     continue
                 for img in embedded_execs(p):
                     k = hashlib.sha1(img).hexdigest()
-                    if not os.path.exists(os.path.join(native, 'exec-' + k)):
+                    if not os.path.exists(os.path.join(native, k)):
                         todo.setdefault(k, img)
     print(f'{len(todo)} SPARC programs for the NS volume to translate', flush=True)
 
     def one(item):
         k, img = item
-        exe = os.path.join(native, 'exec-' + k)
+        exe = os.path.join(native, k)
         work = os.path.join(native, 'build-' + k)
         os.makedirs(work, exist_ok=True)
         src = os.path.join(work, 'program')
@@ -78,10 +88,10 @@ def main():
                            capture_output=True, text=True)
         subprocess.run(['rm', '-rf', work])
         if r.returncode:
-            return f'!! exec-{k}: {(r.stdout + r.stderr)[-300:]}'
+            return f'!! {k}: {(r.stdout + r.stderr)[-300:]}'
         os.chmod(exe + '.tmp', 0o755)
         os.replace(exe + '.tmp', exe)
-        return f'   exec-{k} ({len(img)} bytes)'
+        return f'   {k} ({len(img)} bytes)'
 
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         for line in ex.map(one, sorted(todo.items())):

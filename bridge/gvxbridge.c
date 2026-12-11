@@ -18,7 +18,12 @@
  */
 /* libc declares the path arguments nonnull, but callers do pass NULL (utimensat with a NULL path
  * is futimens); the checks stay, built with -fno-delete-null-pointer-checks */
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wpointer-bool-conversion"
+#pragma clang diagnostic ignored "-Wtautological-pointer-compare"
+#else
 #pragma GCC diagnostic ignored "-Wnonnull-compare"
+#endif
 #include "vfs.h"
 #include "layout.h"
 #include "exec.h"

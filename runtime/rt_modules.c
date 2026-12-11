@@ -171,16 +171,23 @@ static const struct rt_modinfo *open_module(const char *key, const uint32_t *bas
         rt_run_path(rel, fb, path, sizeof path);
         /* (copied here, not with system("cp"): PCR's SIGCHLD handler can reap the child
            first, and system() then fails with ECHILD) */
-        int in = open(so, O_RDONLY), out = in < 0 ? -1 : open(path, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+        /* (the runtime's descriptors: the guest may be using all of its own, rt_nofile.h) */
+        rt_nofile_lift(1);
+        int in = open(so, O_RDONLY | O_CLOEXEC);
+        int out = in < 0 ? -1 : open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0700);
         char buf[65536];
         ssize_t k = -1;
         while (out >= 0 && (k = read(in, buf, sizeof buf)) > 0)
             if (write(out, buf, k) != k) { k = -1; break; }
+        int e = errno;
         if (in >= 0) close(in);
         if (out >= 0) close(out);
-        if (k) { rt_log("module %s: cannot copy %s to %s: %s", key, so, path, strerror(errno)); return NULL; }
+        rt_nofile_lift(0);
+        if (k) { rt_log("module %s: cannot copy %s to %s: %s", key, so, path, strerror(e)); return NULL; }
     } else snprintf(path, sizeof path, "%s", so);
+    rt_nofile_lift(1);
     void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    rt_nofile_lift(0);
     if (!h) { rt_log("module %s: dlopen failed: %s", key, dlerror()); return NULL; }
     if (dup) unlink(path);
     const struct rt_modinfo *mi = dlsym(h, "gvx_module");
@@ -237,8 +244,10 @@ static void reg_append(const char *key, const char *what, const uint32_t *bases,
     for (int i = 0; i < nsec && n < (int)sizeof line - 40; i++)
         n += snprintf(line + n, sizeof line - n, " %x:%x:%d", bases[i], sizes[i], isexec[i]);
     line[n++] = '\n';
-    int fd = open(reg_path, O_WRONLY | O_APPEND | O_CREAT, 0666);
+    rt_nofile_lift(1);
+    int fd = open(reg_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
     if (fd >= 0) { if (write(fd, line, n) != n) {} close(fd); }
+    rt_nofile_lift(0);
     struct stat st;
     if (stat(reg_path, &st) == 0) reg_seen = st.st_size;   /* our own line: already registered */
 }
@@ -246,7 +255,9 @@ static void reg_append(const char *key, const char *what, const uint32_t *bases,
 static int reg_sync(void)
 {
     reg_init();
-    int fd = open(reg_path, O_RDONLY);
+    rt_nofile_lift(1);
+    int fd = open(reg_path, O_RDONLY | O_CLOEXEC);
+    rt_nofile_lift(0);
     if (fd < 0) return 0;
     struct stat st;
     if (fstat(fd, &st) || st.st_size <= reg_seen) { close(fd); return 0; }

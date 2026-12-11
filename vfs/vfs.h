@@ -75,6 +75,15 @@ const char *vfs_idx_path(const struct vfs_idx *ix, const struct vfs_ientry *e, c
 struct vfs_build_layer { const char *name, *dir; };
 int vfs_idx_build(const char *out, const struct vfs_build_layer *layers, int nlayers, const char *attrs,
                   char *err, size_t errlen);
+/* The attributes file of a release (the input of vfs_idx_build): one line per file and
+   directory of the layers (bottom first; the topmost wins), "path uid gid mode class - native".
+   Owners and modes are the files' own; files an unprivileged build owns are root's; the
+   owners files ("path uid gid" lines: what an unprivileged mock install could not give)
+   override them.  class: program (SPARC programs and executable files) or data.  native:
+   for a SPARC program with a file at NATIVE/<path> (port-root/.gvx-native), its twin.
+   Returns 0, or -1 with a message in err. */
+int vfs_attrs_make(const char *out, const struct vfs_build_layer *layers, int nlayers, const char *native,
+                   const char *const *owners, int nowners, char *err, size_t errlen);
 /* the manifest of an index (JSON, see the reorganization plan section 3.2) */
 int vfs_idx_manifest(const struct vfs_idx *ix, const char *out, const char *head_json);
 

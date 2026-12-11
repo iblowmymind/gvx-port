@@ -26,6 +26,8 @@ int rt_is_mapped(uint32_t a, uint32_t len);
 uint32_t rt_find_free(uint32_t len, uint32_t below, uint32_t align);
 void *rt_map_fixed(uint32_t a, uint32_t len, int prot, int flags, int fd, off_t off);
 int rt_protect(uint32_t a, uint32_t len, int prot);
+int rt_prot_of(uint32_t a);        /* the guest's protection of the 4 KB page at a */
+long rt_shmsys(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3);   /* rt_shm.c; -1 and errno */
 int rt_unmap(uint32_t a, uint32_t len);
 int rt_split_fault(uint32_t ga, uint32_t *nb, int max);
 void rt_split_done(uint32_t ga);

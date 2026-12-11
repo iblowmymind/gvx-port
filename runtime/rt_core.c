@@ -140,6 +140,11 @@ void rt_mark(uint32_t a, uint32_t len, int v)
     for (uint64_t p = s; p < e && p < (1u << 20); p++) { gmap[p] = (uint8_t)v; gprot[p] = v ? PROT_READ | PROT_WRITE : 0; }
 }
 
+int rt_prot_of(uint32_t a)
+{
+    return gprot[a >> 12];
+}
+
 int rt_is_mapped(uint32_t a, uint32_t len)
 {
     uint64_t s = a >> 12, e = ((uint64_t)a + len + 4095) >> 12;

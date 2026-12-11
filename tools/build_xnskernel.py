@@ -3,11 +3,10 @@
 build_xnskernel.py - build the xnskernel STREAMS host (runtime + xnskernel/*.c) and
 translate the Solaris XNS driver modules it loads.
 
-  build_xnskernel.py --root ROOT [--out PATH]
+  build_xnskernel.py --root ROOT --out PATH --cache DIR [--work DIR]
 
-The binary goes to ROOT/opt/XSoft/GVX/native/xnskernel by default; the drivers are read
-from ROOT/kernel/drv (where XIST's installComm.csh puts them) and translated into the
-module cache used by the runtime.
+The drivers are read from ROOT/kernel/drv (where XIST's installComm.csh puts them) and
+translated into the module cache DIR (a release's native-cache/modules).
 """
 import argparse, os, subprocess, sys, concurrent.futures
 
@@ -15,7 +14,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 RT = os.path.join(REPO, 'runtime')
 XK = os.path.join(REPO, 'xnskernel')
-RT_SRC = ['rt_core.c', 'rt_signals.c', 'sol_syscall.c', 'rt_imports.c', 'rt_libc.c', 'rt_modules.c', 'rt_debug.c', 'rt_xnsdev.c', 'rt_tli.c']
+RT_SRC = ['rt_core.c', 'rt_signals.c', 'sol_syscall.c', 'rt_imports.c', 'rt_libc.c', 'rt_modules.c', 'rt_debug.c', 'rt_xnsdev.c', 'rt_tli.c',
+          'rt_fs.c', 'rt_shm.c']
+VFS = os.path.join(REPO, 'vfs')
+VFS_SRC = ['vfs.c', 'vfs_index.c', 'vfs_disk.c', 'sha256.c', 'sha1.c', 'layout.c', 'exec.c', 'pidreg.c', 'accounts.c']
 DRIVERS = ['courmux', 'xr', 'pexti', 'pextim_xpe', 'xpe_xr', 'xs_xr', 'xecho_xr', 'nulls']
 
 
@@ -32,19 +34,25 @@ def run(cmd):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', required=True)
-    ap.add_argument('--out')
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--cache', required=True)
+    ap.add_argument('--work')
     ap.add_argument('--cc', default=os.environ.get('CC', 'clang'))
     a = ap.parse_args()
     root = os.path.abspath(a.root)
-    out = a.out or os.path.join(root, 'opt/XSoft/GVX/native/xnskernel')
-    work = os.path.join(os.path.dirname(root), 'build', 'xnskernel')
+    out = os.path.abspath(a.out)
+    work = os.path.abspath(a.work or os.path.join(os.path.dirname(out), 'xnskernel.build'))
     os.makedirs(work, exist_ok=True)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    srcs = [os.path.join(RT, f) for f in RT_SRC] + [os.path.join(XK, f) for f in sorted(os.listdir(XK)) if f.endswith('.c')]
-    flags = ['-O2', '-g', '-fno-strict-aliasing', '-fwrapv', '-w', '-I', RT, '-I', XK, '-fno-stack-protector'] + hostcc.x11_cflags() + os.environ.get('GVX_CFLAGS', '').split()
+    srcs = [os.path.join(RT, f) for f in RT_SRC] + [os.path.join(VFS, f) for f in VFS_SRC] + \
+        [os.path.join(XK, f) for f in sorted(os.listdir(XK)) if f.endswith('.c')]
+    flags = ['-O2', '-g', '-fno-strict-aliasing', '-fwrapv', '-w', '-I', RT, '-I', VFS, '-I', XK, '-fno-stack-protector'] + \
+        hostcc.x11_cflags() + os.environ.get('GVX_CFLAGS', '').split()
+    if sys.platform != 'darwin':
+        flags.append('-D_GNU_SOURCE')
 
     def comp(src):
-        o = os.path.join(work, os.path.basename(src) + '.o')
+        o = os.path.join(work, ('vfs_' if src.startswith(VFS) else '') + os.path.basename(src) + '.o')
         run(hostcc.launcher() + [a.cc] + flags + ['-c', src, '-o', o])
         return o
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as ex:
@@ -53,7 +61,8 @@ def main():
     print(f'built {out}')
     # translate the driver modules into the runtime's module cache
     drv = os.path.join(root, 'kernel', 'drv')
-    cache = os.path.join(root, 'opt/XSoft/GVX/native')
+    cache = os.path.abspath(a.cache)
+    os.makedirs(cache, exist_ok=True)
     r = subprocess.run([sys.executable, os.path.join(HERE, 'modport.py'), 'scan', '--cache', cache]
                        + [os.path.join(drv, d) for d in DRIVERS], capture_output=True, text=True)
     sys.stdout.write(r.stdout[-2000:])

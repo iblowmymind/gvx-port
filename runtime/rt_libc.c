@@ -2053,7 +2053,9 @@ static void dbm_save(struct gdbm *d)
     if (d->ro) return;
     char tmp[2100];
     snprintf(tmp, sizeof tmp, "%s.%d", d->path, (int)getpid());
-    FILE *f = fopen(tmp, "wb");
+    rt_nofile_lift(1);
+    FILE *f = fopen(tmp, "wbe");
+    rt_nofile_lift(0);
     if (!f) return;
     for (int i = 0; i < d->n; i++) {
         uint8_t h[8] = {d->e[i].kl >> 24, d->e[i].kl >> 16, d->e[i].kl >> 8, d->e[i].kl,
@@ -2075,7 +2077,9 @@ static void dbm_load(struct gdbm *d)
     struct stat st;
     if (stat(d->path, &st) < 0) return;
     if (st.st_ino == d->ino && st.st_size == d->sz && st.st_mtim.tv_sec == d->mt.tv_sec && st.st_mtim.tv_nsec == d->mt.tv_nsec) return;
-    FILE *f = fopen(d->path, "rb");
+    rt_nofile_lift(1);
+    FILE *f = fopen(d->path, "rbe");
+    rt_nofile_lift(0);
     if (!f) return;
     for (int i = 0; i < d->n; i++) { free(d->e[i].k); free(d->e[i].v); }
     d->n = 0; d->ino = st.st_ino; d->sz = st.st_size; d->mt = st.st_mtim;

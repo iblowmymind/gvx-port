@@ -87,7 +87,7 @@ printer engine (and GVDS print-service engine): **HP LaserJet III** (PCL5).
 * `GVX_WATCH=0xaddr,...` - data watchpoints checked at every safe point (logs value changes + backtrace).
 * `GVX_PRECALL="fn(args);..."` (+ `GVX_PRECALL_EXIT=1`) - call guest functions before the entry point.
 * `GVX_TRACE=signals` logs every delivery/setcontext with %o0/%sp and armed depth; EFAULTs are always logged.
-* `tools/restartgvx.sh TAG` restarts GVX (old logs kept as *.TAG); all GVX_* knobs pass through rungvx.sh.
+* `[debug] trace` in the configuration sets GVX_TRACE for a session; logs are in `<home>/logs`.
 
 ## statvfs on large disks
 
@@ -105,12 +105,12 @@ count stays 0 and `KeyboardKeyImpl.InitLabelArray` writes before a zero-sized al
 destroying the neighbouring heap zone header (later `VM.WriteProtectFault` at address 4 in
 `XR_MonitorEntry` from `FreeNormalNode`).  Fix: `tools/mkkeyboard.py` derives
 `LinuxPC101Keyboard.data` from `IBMUS101Keyboard.data` via XKB key names
-(`ibm(rs6k-101)` -> `evdev`), and activate.sh adds a block to the gvx wrapper that sets
+(`ibm(rs6k-101)` -> `evdev`), and gvxctl sets
 `XR_KEYBOARD` when the X server reports Return at keycode 36.
 
 ## Milestone: logon screen
 
-With the XNS STREAMS host running (tools/activate.sh starts it), GVX boots through PCR/Cedar,
+With the XNS STREAMS host running (gvxctl starts it), GVX boots through PCR/Cedar,
 loads ~133 application modules natively and shows the Logon Option Sheet.  Also on screen: the
 GVDS "Server Log" saying the Genesis file is missing in /xws/svc/SYS (run SDS init_genesis).
 Fixes on the way there: blocking STREAMS waits must ignore O_NONBLOCK (PCR sets it on every
@@ -126,8 +126,8 @@ cache must be (re)filled after newAppls install (tools/modport.py scan).
   le_time_server): xnstime and GlobalView's TimeServer expect one on every network.
   Clock-set requests from xnstime are logged to logs/date.log, never applied.
 - Display: GlobalView's raster code assumes Sun's default colormap (white = pixel 0,
-  black = 1) and cannot initialise 24-bit screens; the gvx wrapper nests an 8-bit Xephyr
-  screen when the display does not match.  Test display: Xvfb -blackpixel 1 -whitepixel 0.
+  black = 1) and cannot initialise 24-bit screens; x8proxy presents an 8-bit
+  screen when the display does not match (see below).  Test display: Xvfb -blackpixel 1 -whitepixel 0.
 - Keyboard: Star key names are layout positions; the PC file takes its typing block and
   LayoutID 33 from SunType5Keyboard.data (tools/mkkeyboard.py).  Non-typing keys use
   gvx-port's modern layout: F1-F10 are the Type 5 soft keys, F11/F12 OPEN/PROPS,
@@ -163,8 +163,8 @@ on its own frame window about 300 ms later.  TIP then falls back to a focus wind
 has no TIP table, so MatchActions gets a NIL table for every key and no notifier runs.
 Clicks still worked because mouse events are matched against the window under the
 pointer.  The Installation Guide says the same thing: "tell Motif not to grab the input
-focus" (`Mwm.startupKeyFocus: False`).  testdisplay.sh and the nested display started by
-the gvx wrapper now run
+focus" (`Mwm.startupKeyFocus: False`).  testdisplay.sh and gvxctl (when it
+starts the window manager) run
 `mwm -xrm 'Mwm*enforceKeyFocus: False' -xrm 'Mwm*startupKeyFocus: False'`.  If you run
 GVX under your own mwm, put both resources in ~/.Xdefaults.  With these settings, typing,
 Return, shifted characters, `:` and `\` all work in documents.  In the default screen
@@ -176,8 +176,8 @@ sorter.  The cause was the install, not the code: the mock install re-enacted XI
 "XNS: no".  For that answer XIST appends boot switch `U` (standalone) to
 DefaultStartupSW.data, and `U` makes CHNameToAddrMapper skip Init, so its cache and sorter
 are never built.  The install is now networked (xns:yesCell, domain Home, organization
-Xerox).  activate.sh removes `U`; set GVX_STANDALONE=yes, or run mockinstall --standalone,
-to get a standalone workstation.  Three more pieces were needed:
+Xerox).  gvxctl writes the startup switches per session: `standalone = true` in the
+configuration gives a standalone workstation.  Three more pieces were needed:
 - xnsstart -r (first argument) enables XNS routing.  `init_genesis` writes
   `IsGenesis:TRUE` only on a router, and only before GVX runs, since GVX changes the router
   state; a Genesis file with an empty network number is regenerated.
@@ -234,11 +234,10 @@ manager (tested on Xvfb at depth 24 with mwm).
 - Depth-8 pixmaps and images are expanded through the colormap; GetImage maps back to
   cells.
 - MIT-SHM, BIG-REQUESTS, RENDER, Composite and GLX are hidden.
-The gvx wrapper sources native/gvx-display.sh, which starts the proxy when $DISPLAY is not
-already a Sun-style 8-bit screen (GVX_DISPLAY_MODE=proxy|xephyr|no).  The proxy's socket
-is mode 0777 because gvx.initiator runs as xwssysu, and DISPLAY is unix:N because
-gvx.initiator insists on host:N.  Separately, startgvx used to rewrite any local ":N"
-to unix:0; activation now patches it to keep the display number.
+gvxctl starts the proxy when the display is not already a Sun-style 8-bit screen
+(`[display] mode = auto|proxy|no`).  The proxy's socket is mode 0777 because
+gvx.initiator runs as xwssysu, and DISPLAY is unix:N because gvx.initiator insists on
+host:N (startgvx keeps a "unix:N" display as it is).
 
 ## Printing
 
@@ -250,8 +249,8 @@ in place whether printing succeeds or not (`GVX_PRINT_ACTION=save|dialog|none`,
 
 * **Local Printing (main path).** The HP LaserJet III print manager (`--printer` in
   mockinstall picks another PCL engine) writes PCL to `/dev/bpp0`; the runtime opens
-  `/tmp/.gvx-printer/bpp0` (a FIFO, `GVX_PRINTER_DEV`) instead and answers the bpp ioctls.
-  `tools/gvx-printd.py` (started by the gvx wrapper, as the desktop user) cuts the stream into
+  `run/printer/bpp0` (a FIFO, `GVX_PRINTER_DEV`) instead and answers the bpp ioctls.
+  `tools/gvx-printd.py` (started by gvxctl, as the desktop user) cuts the stream into
   jobs and renders them with `tools/pcl2pdf.py` (raster, compression 0-3/9, soft fonts, rules,
   page size/orientation, `&l0H`/`&aG` ejects).  GlobalView images every page itself at 300 dpi
   with its own Interpress fonts, so output matches the screen.  Printer fonts go into the
@@ -260,46 +259,58 @@ in place whether printing succeeds or not (`GVX_PRINT_ACTION=save|dialog|none`,
   Paper: Printing System Administration > Display: Printer Media > Tray 1 medium (US Letter,
   A4, Legal, ...); the Printing sheet's "Print on" then offers it.  Tested: Letter and A4.
 * **UNIX Printing (secondary).** GlobalView lists printers from lpsched's
-  `/var/spool/lp/system/pstatus` and `/etc/lp/printers/*/comment` (runtime remaps both into
-  `/opt/XSoft/GVX/lp/`, kept in step with the host's CUPS queues by `gvx-printers.sh`, plus a
-  virtual `GlobalView_PDF`), writes ^D-framed PostScript to /tmp and runs
-  `sh -c "LC_ALL=C;export LC_ALL;/usr/bin/lp -c -d<printer> -n1 <file>"`.  execve rewrites
-  `/usr/bin/lp`, `/usr/bin/cancel` and `lpstat` inside `sh -c` to the native shims.
+  `/var/spool/lp/system/pstatus` and `/etc/lp/printers/*/comment` (generated by gvxctl in run/gen
+  at each start from the host's CUPS queues, plus a virtual `GlobalView_PDF`), writes ^D-framed PostScript to /tmp and runs
+  `sh -c "LC_ALL=C;export LC_ALL;/usr/bin/lp -c -d<printer> -n1 <file>"`.  The release's port-root
+  has `/usr/bin/lp`, `cancel` and `lpstat`, which run the port's shims.
   `tools/gvx-lp.py` embeds the Xerox Type 1 fonts the job names (XeroxModern-000, ...;
   copied by mockinstall from the 2.1 CD's PostScriptPrinterFonts, which carry a vendor header
   before the PFB segments) so no interpreter substitutes Courier, then either hands the job to
   the host's `lp` or converts it with Ghostscript to PDF and drops it in
-  `/tmp/.gvx-printer/jobs/` for gvx-printd (GlobalView runs lp as xwssysu).  Paper Size
+  `run/printer/jobs/` for gvx-printd (GlobalView runs lp as xwssysu).  Paper Size
   Default = Letter (`GVX_PAPER`), A4/Legal/... are honoured from the job.
 * Fonts with no PostScript counterpart (Optima on the CD's samples) raise GlobalView's own
   "Font Interrupt" sheet; on the Local Printer an Error Sheet lists substitutions.
 
-## Relocatable installs and the macOS port (Dec 4-5)
+## Install layout, the session's view and the macOS port
 
-`build.sh` and `install.sh` make an install owned by an ordinary user, in any directory, with nothing
-created outside it - the only way on macOS (read-only system volume, no /opt or / links)
-and the default on Linux.  `tools/activate.sh` still has the old `system` mode (Linux,
-root: /opt/XSoft bind mount, /xws ... links, xwssysu account, binfmt_misc).
-- **Overlay** (`GVX_ROOT`, runtime `rt_hpath`): a Solaris path that exists in the install
-  root is used from there (/opt/XSoft, /xws, /etc/passwd, /usr/openwin ...); /dev, /proc,
-  /tmp stay the host's.  The Solaris-to-host remaps (zoneinfo, sunlib, LP) go through it;
-  so do AF_UNIX socket paths (GVX's command channels; long paths get a /tmp alias).
-- **Host programs**: scripts run by the host's shells are rewritten to ROOT paths at
-  activation (`tools/relocate.py`, idempotent, re-roots a moved install).  Every exec from
-  a translated program (`rt_host_exec`: the execve syscall and the libc exec thunks)
-  rewrites install-root directories in `sh -c` commands, arguments and the environment
-  (XWSScript runs `$XWS_TOPDIR/system/bin/GVXPackage`), and runs SPARC executables through
-  sparcexec - directly or as command words of `sh -c` (GVXPackage's font rasterizer lives in
-  the NS volume and is started with `sh -c "<file> 2>>/dev/null"`).
+An install is owned by an ordinary user, in any directory, with nothing created outside it
+(the only way on macOS: read-only system volume, no /opt or / links):
+
+    <home>/releases/<id>/   one immutable release: root/ (the pristine XIST result),
+                            variants/sds/ (what SDS adds), port-root/ (the port's own files,
+                            .gvx-native/ the translated twins of the SPARC programs),
+                            port-services/ (gvxctl, xnskernel, x8proxy, the bridge, tools),
+                            native-cache/, the two indexes vfs-sds.idx / vfs-nosds.idx,
+                            manifest.json
+    <home>/releases/current the release that runs
+    <home>/data/            everything a session writes that is kept: root/ (an upper layer
+                            over the release), ns/, desktops/, printing/, sds/, license.dat
+    <home>/run/             one session's files (tmp, gen, pids, locks, shm); emptied at the end
+    <home>/logs/
+
+- **The view** (`vfs/`, libgvxvfs): a Solaris path is resolved through the mount table of
+  `vfs/layout.c` (the release layers under data/root as a union, the volumes as plain
+  directories, /tmp and /var/tmp in run/tmp, /proc and the user's home passed through).
+  Owners, modes and the native twin of each release file come from the index, so the
+  release itself is never written.  Files gvxctl generates per session (passwd, group,
+  printers, the startup switches) live in run/gen and shadow the release.
+- **Programs** (`vfs/exec.c`): an exec of a SPARC program runs its native twin (or a
+  translation cached in native-cache/); a script or a host program runs on the host with the
+  shell bridge (`bridge/gvxbridge.so`, LD_PRELOAD) that maps the Solaris paths of the view
+  for it.  Commands in /bin, /usr/bin ... that the view does not have are the host's.
 - **Credentials** (`GVX_FAKEROOT`): gvx.initiator insists on euid 0 and switches to xwssysu.
   The runtime keeps virtual Solaris uids/gids (start as a setuid-root program would,
   setuid/seteuid with Solaris rules, passed on in `GVX_VCRED`); chown/setgroups refused by
   the host succeed without effect.
-- **Per-user services**: the xnskernel socket is /tmp/.xnskernel-<uid>
-  (`GVX_XNSK_SOCKET`); gvx-services.sh (per launch) and gvx-launch replace the root-time
-  activation steps.
+- **Sessions** (`gvxctl`): `gvxctl start` (or `startgvx`) takes run/session.lock, generates
+  the session's files, starts xnskernel (socket in run/), xnsstart and tihelper, the SDS
+  Genesis file and File Service, x8proxy and the virtual printer as its children, runs
+  startgvx, and when that ends (or on `gvxctl stop`) ends every process in run/pids, the
+  services and the System V semaphores, and empties run/.  Locks (`.gxnl-*`) and shared
+  memory (file-backed everywhere) are in run/.
 - GlobalView needs a **window manager** (after logon its window-tree check dereferences a
-  NIL sibling without one); gvx-display.sh starts mwm/olwm/twm on a display that has none.
+  NIL sibling without one); gvxctl starts mwm/olwm/twm on a display that has none.
 - Faults in the guest window report **SEGV_MAPERR** where the guest has nothing mapped and
   SEGV_ACCERR only for protection (PCR turns these into VM.AddressFault vs
   VM.WriteProtectFault).
@@ -308,48 +319,40 @@ root: /opt/XSoft bind mount, /xws ... links, xwssysu account, binfmt_misc).
   stack switch instead of the deprecated ucontext calls (also used on Linux), Mach-O image
   embedding and `-bundle -undefined dynamic_lookup` modules (`tools/hostcc.py`), weak
   definitions for the native-program hook, SysV shared memory as mapped files
-  (`RT_FILE_SHM`: macOS's SysV limits are a few MB, PCR uses 32 MB segments), SIGBUS ->
+  (macOS's SysV limits are a few MB, PCR uses 32 MB segments), SIGBUS ->
   SIGSEGV for protection faults, x18 left alone on arm64, getpeereid for xnskernel, an
   XQuartz keyboard file (macOS virtual keycodes + 8; tools/xkb has the xkb keycode tables
   macOS lacks).  `.github/workflows/macos-port.yml` builds on macos-15 (arm64) and
   macos-15-intel and runs translated CD programs.
-- Window to UNIX File System: in a relocatable install (an ordinary user, virtual
-  credentials) any readable directory works (/var/tmp, /home/..., the CD); the earlier
-  "path name entered is not accessible" outside /tmp was seen only in the root-run system
-  mode, where GlobalView's real user was root and it ran as xwssysu.
 
-## Building, installing, upgrading (Dec 6)
+## Building and installing
 
-One way to an install: `build.sh` builds a distribution in `build/` (working files in
-`build/.work`: the CDs, the two XIST results `xist-sds` / `xist-nosds`, the tree being
-translated with its `.sparc-originals`, which stay in the distribution because the File
-Service's integrity checks read them), and `packaging/install.sh` (copied into the distribution as `install.sh`; it is not
-in the repository's top directory, where it could not run)
-installs it.  A release is `build.sh --no-install` zipped without `.work`.
+`build.sh` builds a distribution in `build/` (working files in `build/.work`): the CDs, the
+two pristine XIST results (`pristine/nosds`, `pristine/sds`, with every mtime clamped so the
+same media give the same bytes), the native stage (the translated twins, xnskernel and its
+driver modules, the port's programs) and the release in `build/release/<id>`.  The release
+tree is never patched: the port's changes to Xerox files are sed scripts in
+`overlay/port-root` applied to copies in port-root/ (each checked against the original's
+sha256).  `packaging/install.sh` (copied into the distribution as `install.sh`) copies the
+release into `<home>/releases/<id>`, points `current` at it and writes the configuration
+(`config/gvx-port.toml`, `gvxctl config default` documents it).
 - **Version**: `VERSION` (or `--version`) plus a build number that goes up whenever the
-  sources a distribution is made from changed (`RELEASE_STAMP`).  `release.info` is copied
-  into the install; `install.conf` records SDS / standalone / the startgvx directory.
-- **Rebuilds**: the stages keep stamps of the sources they depend on (`.done-port`:
-  translator, runtime, xnskernel; `.done-modules`: translator, modport) and redo only on a
+  sources a distribution is made from changed (`RELEASE_STAMP`).
+- **Rebuilds**: the stages keep stamps of the sources they depend on and redo only on a
   change; the compiler cache makes the unchanged units cheap.
-- **Upgrade** (`tools/upgrade.py`): the new root is unpacked next to the old one
-  (`root.new`), what is not the release's is moved into it by rename (modes and times
-  unchanged), then the roots are swapped and the new one is activated.  Kept whole:
-  `GVX/system/ns` (system volume, Loader; with SDS the Clearinghouse, Mail and Print
-  Service data live in it), `GVX/system/printing` (printingVol), `GVX/desktops`,
-  `SDS/XNSfileServers` (File Service volumes, `ns_volume_location`), `License/license.dat`.
-  Kept per file in `SDS/scsx/bs5800` and `SDS/system`: the data files (`.StableData`,
-  `FS/NAME.FS`, `adm/tabs`, `Genesis`, `config` ...), not the programs and scripts.  Kept
-  anywhere: files only the old install has (`Comm/hostid.<uid>`, logs, `GVX/misc/UserX`,
-  added fonts ...).  Not kept: `usr`, `tmp`, `newAppls`, `GVX/lp` (activation makes them),
-  `.gvx-fixval` (the permission list is applied again to the new programs), and the native
-  code cache unless both releases have the same translator and runtime (`RELEASE_ABI`).
-  The Installation Guide (613P03531, appendix A and C) names desktops and system/printing
-  as the user data of a workstation; the Loader is kept as well, and the
-  `newAppls` the old install had already loaded are not offered again.  In `bs5800`,
-  `adm/perm` and the shell files (`.login`, `.Profile` ...) are the release's.
-- Not verified against a File Service volume made by the service (it does not register
-  yet); tested with files placed in `SDS/XNSfileServers`.
+- Installs of the old layout (a patched `root/`) are not converted yet.
+
+## Tests
+
+`make test` runs the unit tests (`tests/unit`, the library and the runtime's file layer with
+stubs) and a short differential fuzz of the VFS in both case modes; `make fuzz` is the long
+fuzz, `make fuzz-every` the one that compares the whole tree after every step.
+`tests/session/run.sh` drives a real session of a fresh install on an X display with a
+window manager (xdotool): first boot (every application of newAppls loaded), logon, `gvxctl
+stop`, second boot, logon, stop, and then the immutability (the release is as installed)
+and confinement (nothing new in /tmp, /var/tmp, /dev/shm, the home directory outside the
+install, no System V IPC objects left) comparisons.  It takes about half an hour and is
+not part of `make test`; the logon password comes from `GVX_TEST_PASSWORD`.
 
 ## Online help (Dec 5)
 The GVX Online Help button (a CUSP button: `EXECUTE UNIX '/online/online'`) runs the

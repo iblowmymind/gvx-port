@@ -172,8 +172,8 @@ The default keyboard mapping is for a US English keyboard.
 
 See [docs/NOTES.md](docs/NOTES.md) for engineering notes about the translator
 (`translator/`), the Solaris/PCR runtime, the XNS STREAMS host, the X proxy, printing, the
-relocatable install (`GVX_ROOT` overlay, `tools/relocate.py`, virtual credentials) and the
-macOS port.
+install layout (immutable releases seen through `libgvxvfs`, `gvxctl`, virtual credentials)
+and the macOS port.
 
 ## License
 

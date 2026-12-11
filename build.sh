@@ -7,9 +7,8 @@
 # Linux (x86-64, arm64) and macOS (Apple silicon, Intel; with XQuartz).  No root needed.
 #
 # The result is a distribution in build/ (the same thing a prebuilt release holds, not
-# zipped): build/install.sh, build/root, build/gvx-port, build/variants, build/release.info.
-# build.sh ends by running build/install.sh, which installs it or upgrades the install
-# that is already there (see packaging/install.sh).
+# zipped): build/install.sh, build/release/<id>, build/release.info.  build.sh ends by
+# running build/install.sh, which adds the release to the install (see packaging/install.sh).
 #
 # What it does:
 #   1. fetches the GlobalView 2.1 and 2.3.3 CD images from bitsavers (or uses the
@@ -18,13 +17,12 @@
 #      every application, with and without Shared Document Services (tools/mockinstall.py)
 #   3. translates every SPARC/Solaris program and loadable application module of the install
 #      into native code (translator/, tools/port.py, tools/modport.py)
-#   4. puts the distribution together in build/ and gives it a version: the one in the
-#      VERSION file plus a build number
+#   4. puts the release together in build/release/<id>: the pristine trees, the port's
+#      files and native code, the indexes and manifest of the guest's file system
 #   5. runs build/install.sh (not with --no-install)
 #
 # Running it again reuses what is in build/ (the working files are in build/.work): only
-# what changed in the sources is rebuilt, and the build number goes up, so that install.sh
-# upgrades an install made from the earlier build.
+# what changed in the sources is rebuilt.
 #
 # Options:
 #   --no-install          only build the distribution in build/
@@ -66,11 +64,11 @@ die() { printf 'build.sh: %s\n' "$*" >&2; exit 1; }
 OS=$(uname -s); ARCH=$(uname -m)
 echo "GlobalView for X - native build for $OS $ARCH"
 
-# the working files: the CDs, the Xerox installer's results, the tree being translated
-# (root, with the SPARC originals of the programs) and the compiler's intermediate files
+# the working files: the CDs, the Xerox installer's results (pristine), what goes into the
+# release (stage) and the compiler's intermediate files
 DIST=$REPO/build
 PREFIX=$DIST/.work
-ROOT=$PREFIX/root; MEDIA=$PREFIX/media; BUILD=$PREFIX/build
+MEDIA=$PREFIX/media; BUILD=$PREFIX/build
 mkdir -p "$MEDIA" "$BUILD"
 LICENSE=$BUILD/no-license.dat; : > "$LICENSE"   # (a license is never part of a build)
 [ -n "$VERSION" ] || VERSION=$(cat "$REPO/VERSION")
@@ -81,7 +79,7 @@ mark() { touch "$PREFIX/.done-$1"; }
 # the native-code stage is redone when the translator, runtime or XNS host changed since
 # (a git pull followed by ./build.sh rebuilds what changed; unchanged files are reused)
 port_stamp() {
-    cat "$REPO"/translator/*.py "$REPO"/runtime/*.[chS] "$REPO"/xnskernel/*.[ch] \
+    cat "$REPO"/translator/*.py "$REPO"/runtime/*.[chS] "$REPO"/vfs/*.[ch] "$REPO"/xnskernel/*.[ch] \
         "$REPO"/tools/port.py "$REPO"/tools/build_xnskernel.py "$REPO"/tools/hostcc.py 2>/dev/null | cksum | cut -d' ' -f1
 }
 port_done() { stage_done port && [ "$(cat "$PREFIX/.done-port")" = "$(port_stamp)" ]; }
@@ -90,8 +88,9 @@ mod_stamp() { cat "$REPO"/translator/*.py "$REPO"/runtime/cpu.h "$REPO"/tools/mo
 mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_stamp)" ]; }
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
-    { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/tools \
-        "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
+    { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/tools \
+        "$REPO"/gvxctl "$REPO"/bridge "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
+        -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
 }
 # a compiler cache, if one is installed (GVX_CC_LAUNCHER= turns it off)
 if [ -z "${GVX_CC_LAUNCHER+set}" ] && command -v ccache >/dev/null 2>&1; then
@@ -178,95 +177,188 @@ media CD233 "GlobalView 2.3.3" GVX_2.3.3_19990422.iso.gz cd233
 [ -d "$CD21/installdir.Solaris" ] || die "$CD21 is not the GlobalView 2.1 CD (no installdir.Solaris)"
 [ -d "$CD233/English/installdir.Solaris" ] || die "$CD233 is not the GlobalView 2.3.3 CD"
 
-# ------------------------------------------------------------------ install (XIST)
-# twice: without and with Shared Document Services.  The tree with SDS is the one that is
-# translated; what the other lacks or has differently becomes variants/nosds.tar, which
-# install.sh applies for an install without SDS.
-if ! stage_done install; then
+# ------------------------------------------------------------------ pristine
+# The Xerox installer (XIST) re-enacted twice: without and with Shared Document Services.
+# The tree without SDS is the release's root/; what SDS adds or changes is variants/sds/.
+# Reproducible: no install timestamps (the first start makes them), the log and the owners
+# an ordinary user cannot give outside the tree, no file newer than SOURCE_DATE_EPOCH (the
+# 2.3.3 CD's date).
+SDE=924739200
+PRISTINE=$PREFIX/pristine
+if ! stage_done pristine; then
     say "Installing GlobalView 2.1 and the 2.3.3 upgrade (XIST), without and with Shared Document Services"
     mkdir -p "$BUILD/tools"
     python3 "$REPO/translator/build.py" "$CD21/installdir.Solaris/XIST/test.o" "$BUILD/tools/test.o" \
         --work "$BUILD/tools/test.o.build" --jobs "$JOBS"
-    rm -rf "$ROOT" "$PREFIX/xist-sds" "$PREFIX/xist-nosds"
+    rm -rf "${PRISTINE:?}"; mkdir -p "$PRISTINE"
     for v in nosds sds; do
         opts=; [ $v = nosds ] && opts=--no-sds
-        python3 "$REPO/tools/mockinstall.py" --root "$PREFIX/xist-$v" --cd21 "$CD21/installdir.Solaris" \
-            --cd233 "$CD233/English/installdir.Solaris" --license "$LICENSE" \
-            --sparc-tools "$BUILD/tools" $opts > "$BUILD/mockinstall-$v.out"
-        chmod -R u+w "$PREFIX/xist-$v"
+        python3 "$REPO/tools/mockinstall.py" --root "$PRISTINE/$v" --cd21 "$CD21/installdir.Solaris" \
+            --cd233 "$CD233/English/installdir.Solaris" --license "$LICENSE" --sparc-tools "$BUILD/tools" \
+            --log "$PRISTINE/mockinstall-$v.log" --owners "$PRISTINE/owners-$v" $opts > "$BUILD/mockinstall-$v.out"
+        chmod -R u+rwX "$PRISTINE/$v"
+        find "$PRISTINE/$v" -newermt "@$SDE" -exec touch -h -d "@$SDE" {} +
     done
-    python3 "$REPO/tools/variant.py" make "$PREFIX/xist-sds" "$PREFIX/xist-nosds" "$PREFIX/nosds.tar"
-    # tar keeps the links, modes and times (cp -a is not the same everywhere)
-    mkdir -p "$ROOT" && (cd "$PREFIX/xist-sds" && tar cf - .) | (cd "$ROOT" && tar xpf -)
-    ln -sfn "$CD21" "$ROOT/cdrom"
-    mark install
-    rm -f "$PREFIX/.done-port" "$PREFIX/.done-modules" "$PREFIX/.done-activate"
+    mark pristine
+    rm -f "$PREFIX/.done-port" "$PREFIX/.done-modules"
 fi
 
 # ------------------------------------------------------------------ native code
+# Every SPARC program of both trees, translated into its native twin (port-root/.gvx-native);
+# the XNS STREAMS host and its drivers; the port's own programs.
+STAGE=$PREFIX/stage
 if ! port_done; then
     if stage_done port; then say "The translator or runtime changed: rebuilding the native code (changed files only)"
     else say "Translating the SPARC programs into native code (this takes a while)"; fi
-    python3 "$REPO/tools/port.py" --root "$ROOT" --build "$BUILD/port" | grep -v '^   installed' || true
-    python3 "$REPO/tools/build_xnskernel.py" --root "$ROOT"
+    mkdir -p "$STAGE/native" "$STAGE/port-services/bin" "$STAGE/port-services/lib" "$STAGE/native-cache/modules"
+    for v in nosds sds; do
+        python3 "$REPO/tools/port.py" --root "$PRISTINE/$v" --native "$STAGE/native" --build "$BUILD/port" | grep -v '^== ' || true
+    done
+    python3 "$REPO/tools/build_xnskernel.py" --root "$PRISTINE/sds" --out "$STAGE/port-services/bin/xnskernel" \
+        --cache "$STAGE/native-cache/modules" --work "$BUILD/xnskernel"
     port_stamp > "$PREFIX/.done-port"
 fi
+# the port's own programs (make rebuilds what changed)
+cp "$BUILD/tools/test.o" "$STAGE/port-services/bin/xist-timestamp"
+make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null
+cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$STAGE/port-services/bin/"
+cp "$BUILD/make/lib/gvxbridge.so" "$STAGE/port-services/lib/"
+[ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
+    $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
+# the Solaris static-library members PCR's symbol search needs (tools/mksunlib.py)
+mkdir -p "$STAGE/sunlib"
+python3 "$REPO/tools/mksunlib.py" "$STAGE/sunlib" >/dev/null
 if [ -z "$NOMOD" ] && ! mod_done; then
-    if stage_done modules; then
-        say "The translator changed: translating the application modules again"
-        rm -f "$ROOT"/opt/XSoft/GVX/native/*.so "$ROOT"/opt/XSoft/GVX/native/exec-[0-9a-f]*
+    if stage_done modules; then say "The translator changed: translating the application modules again"
     else say "Translating the application modules (the longest step)"; fi
-    dirs="$ROOT/opt/XSoft/GVX/system/ns"; [ -d "$ROOT/opt/XSoft/GVX/newAppls" ] && dirs="$dirs $ROOT/opt/XSoft/GVX/newAppls"
-    python3 "$REPO/tools/modport.py" scan --cache "$ROOT/opt/XSoft/GVX/native" $dirs | tail -3
-    python3 "$REPO/tools/prebuild_ns.py" "$ROOT" --jobs "$JOBS" | grep -v '^   ' || true
+    python3 "$REPO/tools/modport.py" scan --cache "$STAGE/native-cache/modules" \
+        "$PRISTINE/sds/opt/XSoft/GVX/newAppls" "$STAGE/sunlib" | tail -3
+    python3 "$REPO/tools/prebuild_ns.py" "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" --jobs "$JOBS" | grep -v '^   ' || true
     mod_stamp > "$PREFIX/.done-modules"
 fi
 
-# ------------------------------------------------------------------ activation
-# (of the working tree: what activation builds - x8proxy, the keyboard files, the Solaris
-# library members - is part of the distribution; install.sh activates again in place)
-say "Activating the build"
-GVX_INSTALL_MODE=relocatable sh "$REPO/tools/activate.sh" "$ROOT"
-mark activate
-
-# ------------------------------------------------------------------ the distribution
+# ------------------------------------------------------------------ the release
+# build/release/<id>: root (no SDS), variants/sds, port-root (the port's files over Xerox's,
+# and the native twins), port-services, native-cache, the indexes and the manifest.
 STAMP=$(src_stamp)
+arch=$ARCH; case "$arch" in aarch64) arch=arm64 ;; amd64) arch=x86_64 ;; esac
+os=$(echo "$OS" | tr 'A-Z' 'a-z'); [ "$os" = darwin ] && os=macos
+ID=$VERSION-$os-$arch
 BUILDNO=0; OLDSTAMP=
 if [ -f "$DIST/release.info" ]; then
     BUILDNO=$(sed -n 's/^RELEASE_BUILD=//p' "$DIST/release.info"); OLDSTAMP=$(sed -n 's/^RELEASE_STAMP=//p' "$DIST/release.info")
     OLDVERSION=$(sed -n 's/^RELEASE_VERSION=//p' "$DIST/release.info")
     [ "$OLDVERSION" = "$VERSION" ] || { BUILDNO=0; OLDSTAMP=; }
 fi
-if [ "$STAMP" = "$OLDSTAMP" ] && [ -z "$FORCE" ] && [ -d "$DIST/root" ] && [ -x "$DIST/install.sh" ]; then
-    say "The distribution in $DIST is up to date: version $VERSION build $BUILDNO"
+filemode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+if [ "$STAMP" = "$OLDSTAMP" ] && [ -z "$FORCE" ] && [ -d "$DIST/release/$ID" ] && [ -x "$DIST/install.sh" ]; then
+    say "The distribution in $DIST is up to date: release $ID build $BUILDNO"
 else
     BUILDNO=$((${BUILDNO:-0} + 1))
-    say "Putting the distribution together in $DIST: version $VERSION build $BUILDNO"
+    say "Putting the distribution together in $DIST: release $ID build $BUILDNO"
     rm -f "$DIST/release.info"   # (not a distribution while it is being replaced)
-    rm -rf "$DIST/root" "$DIST/gvx-port" "$DIST/variants"
-    mkdir -p "$DIST/variants" "$DIST/gvx-port"
-    # the translated tree, without what belongs to this build: the CD, an NS volume
-    # (GlobalView makes it on the first start), logs, a license, a host number.  The SPARC
-    # originals stay: the File Service's integrity checks read them (GVX_READ_ORIGINALS).
-    (cd "$PREFIX" && tar cf - --exclude=root/cdrom \
-        --exclude=root/opt/XSoft/GVX/system/ns --exclude='root/opt/XSoft/logs/*' root) | (cd "$DIST" && tar xpf -)
-    rm -f "$DIST/root/etc/passwd" "$DIST/root/etc/group"   # (synthesized by the runtime)
-    rm -f "$DIST/root/opt/XSoft/License/license.dat" "$DIST"/root/opt/XSoft/Comm/hostid.*
-    # the tools install.sh and the installed GlobalView use (no x8proxy source: it is built)
-    cp -R "$REPO/tools" "$REPO/translator" "$REPO/runtime" "$REPO/xnskernel" "$REPO/docs" "$REPO/README.md" "$DIST/gvx-port/"
-    find "$DIST/gvx-port" -name __pycache__ -type d -prune -exec rm -rf {} +
-    touch "$DIST/gvx-port/.prebuilt"
-    cp "$PREFIX/nosds.tar" "$DIST/variants/"
+    for old in release root gvx-port variants; do rm -rf "${DIST:?}/$old"; done
+    REL=$DIST/release/$ID
+    mkdir -p "$REL/root" "$REL/variants/sds" "$REL/port-root" "$REL/port-services"
+    # root: the tree without SDS (tar keeps the links, modes and times)
+    (cd "$PRISTINE/nosds" && tar cf - .) | (cd "$REL/root" && tar xpf -)
+    # variants/sds: what SDS adds or changes (it removes nothing; a removal would need a whiteout)
+    (cd "$PRISTINE/nosds" && find . ! -type d) | while read -r f; do
+        [ -e "$PRISTINE/sds/$f" ] || [ -L "$PRISTINE/sds/$f" ] || die "SDS removes $f: not supported"
+    done
+    (cd "$PRISTINE/sds" && find . ! -type d) | while read -r f; do
+        a=$PRISTINE/nosds/$f; b=$PRISTINE/sds/$f
+        if [ -L "$b" ]; then [ -L "$a" ] && [ "$(readlink "$a")" = "$(readlink "$b")" ] && continue
+        elif [ -f "$a" ] && ! [ -L "$a" ] && cmp -s "$a" "$b"; then continue; fi
+        echo "$f"
+    done > "$BUILD/sds.list"
+    (cd "$PRISTINE/sds" && tar cf - -T "$BUILD/sds.list") | (cd "$REL/variants/sds" && tar xpf -)
+    # (the directories SDS adds, empty ones included, with their modes)
+    (cd "$PRISTINE/sds" && find . -type d) | while read -r d; do
+        [ -d "$PRISTINE/nosds/$d" ] || { mkdir -p "$REL/variants/sds/$d"; chmod "$(filemode "$PRISTINE/sds/$d")" "$REL/variants/sds/$d"; }
+    done
+    # port-root: the port's files (overlay/port-root): new files as they are, and the
+    # rewritten Xerox files, each a sed script applied to the pristine file whose sha256 it
+    # was written for (a changed pristine file fails the build instead of being shadowed)
+    (cd "$REPO/overlay/port-root" && find . -type f ! -name '*.sed' ! -name '*.orig.sha256') | while read -r f; do
+        mkdir -p "$REL/port-root/$(dirname "$f")"; cp -p "$REPO/overlay/port-root/$f" "$REL/port-root/$f"
+    done
+    (cd "$REPO/overlay/port-root" && find . -name '*.sed') | while read -r f; do
+        g=${f%.sed}; src=$PRISTINE/sds/$g
+        [ -f "$src" ] || die "overlay $g: no such pristine file"
+        [ "$(sha256 "$src")" = "$(cat "$REPO/overlay/port-root/$g.orig.sha256")" ] ||
+            die "overlay $g: the pristine file changed (its sha256 is not $g.orig.sha256)"
+        mkdir -p "$REL/port-root/$(dirname "$g")"
+        sed -f "$REPO/overlay/port-root/$f" "$src" > "$REL/port-root/$g"; chmod "$(filemode "$src")" "$REL/port-root/$g"
+    done
+    # keyboard descriptions for X.Org (evdev) and XQuartz servers (tools/mkkeyboard.py)
+    BWS=$PRISTINE/sds/opt/XSoft/GVX/system/bwsdata; KB=$REL/port-root/opt/XSoft/GVX/system/bwsdata
+    mkdir -p "$KB"
+    for kb in LinuxPC101:evdev XQuartzMac:xquartz; do
+        python3 "$REPO/tools/mkkeyboard.py" "$BWS/IBMUS101Keyboard.data" 'ibm(rs6k-101)' "$KB/${kb%%:*}Keyboard.data" \
+            "$BWS/SunType5Keyboard.data" 'sun(type6)' --target ${kb#*:} >/dev/null
+        chmod 644 "$KB/${kb%%:*}Keyboard.data"
+    done
+    # the Solaris archives PCR searches (/lib/libc.a, /usr/lib/libm.a ...)
+    mkdir -p "$REL/port-root/lib" "$REL/port-root/usr/lib" "$REL/port-root/usr/ccs/lib"
+    cp "$STAGE/sunlib/libc.a" "$REL/port-root/lib/libc.a"; cp "$STAGE/sunlib/libc.a" "$REL/port-root/usr/lib/libc.a"
+    cp "$STAGE/sunlib/libm.a" "$REL/port-root/usr/lib/libm.a"; cp "$STAGE/sunlib/libm.a" "$REL/port-root/usr/ccs/lib/libm.a"
+    # the LaserJet III print manager: GlobalView's option copies it into GVX/bin when the
+    # print service first starts (rm, cp -p, chmod 4755); that path is pinned to the
+    # program's native build, so the copy changes nothing (the VFS's pinned paths)
+    lj3=$(python3 "$REPO/tools/prebuild_ns.py" "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" \
+        --which 'HP:_Laser:_Jet:_III:_Option') || die "no LaserJet III print manager in newAppls"
+    [ -x "$STAGE/native-cache/exec/$lj3" ] || die "the LaserJet III print manager was not translated"
+    mkdir -p "$REL/port-root/opt/XSoft/GVX/bin"
+    cp "$STAGE/native-cache/exec/$lj3" "$REL/port-root/opt/XSoft/GVX/bin/HPLJ3PrintManager"
+    PINNED='/opt/XSoft/GVX/bin/HPLJ3PrintManager 0 0 4755 program pinned -'
+    # the native twins
+    mkdir -p "$REL/port-root/.gvx-native"
+    (cd "$STAGE/native" && tar cf - .) | (cd "$REL/port-root/.gvx-native" && tar xpf -)
+    # port-services: gvxctl, the bridge, xnskernel, x8proxy, the virtual printer and LP
+    # tools, and the translator with the runtime for what is translated at run time
+    (cd "$STAGE" && tar cf - port-services native-cache) | (cd "$REL" && tar xpf -)
+    PS=$REL/port-services
+    mkdir -p "$PS/tools"
+    cp "$REPO/tools/gvx-printd.py" "$REPO/tools/pcl2pdf.py" "$REPO/tools/gvx-lp.py" "$REPO/tools/modport.py" \
+        "$REPO/tools/hostcc.py" "$PS/tools/"
+    cp -R "$REPO/translator" "$REPO/runtime" "$REPO/vfs" "$PS/"
+    find "$PS" -name __pycache__ -type d -prune -exec rm -rf {} +
+    printf '#!/bin/sh\nexec python3 "$(dirname "$0")/../tools/gvx-lp.py" "$@"\n' > "$PS/bin/lp"
+    for c in lpstat cancel; do   # the host's CUPS commands when there are any
+        printf '#!/bin/sh\nfor p in /usr/bin/%s /usr/local/bin/%s /opt/homebrew/bin/%s; do [ -x "$p" ] && exec "$p" "$@"; done\nexit 0\n' $c $c $c > "$PS/bin/$c"
+    done
+    printf '#!/bin/sh\n# translate one SPARC relocatable (file offset size out.so) into native code\nexec python3 "$(dirname "$0")/../tools/modport.py" one "$@"\n' > "$PS/bin/modport"
+    chmod 755 "$PS/bin/lp" "$PS/bin/lpstat" "$PS/bin/cancel" "$PS/bin/modport"
+    # what the guest sees (owners, modes with the setuid bits, classes, the twins) is in the
+    # attributes and the indexes; the files on disk belong to whoever installs them
+    for v in nosds sds; do
+        layers="root=$REL/root"
+        [ $v = sds ] && layers="$layers variants/sds=$REL/variants/sds"
+        owners=; [ -s "$PRISTINE/owners-$v" ] && owners="--owners $PRISTINE/owners-$v"
+        "$PS/bin/gvxidx" attrs "$BUILD/attrs-$v" --native "$REL/port-root/.gvx-native" $owners $layers "port-root=$REL/port-root"
+        echo "$PINNED" | while read -r p rest; do
+            grep -q "^$p " "$BUILD/attrs-$v" || die "pinned $p is in no layer"
+            sed "s|^$p .*|$p $rest|" "$BUILD/attrs-$v" > "$BUILD/attrs-$v.tmp" && mv "$BUILD/attrs-$v.tmp" "$BUILD/attrs-$v"
+        done
+        "$PS/bin/gvxidx" build "$REL/vfs-$v.idx" --attrs "$BUILD/attrs-$v" $layers "port-root=$REL/port-root"
+    done
+    chmod -R u+rwX,go+rX,go-w "$REL"
+    find "$REL" -type f \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} +
+    head=$(printf '  "release": "%s",\n  "version": "%s",\n  "platform": "%s-%s",\n  "gvx": "2.3.3",\n  "source_date_epoch": %s,\n' \
+        "$ID" "$VERSION" "$os" "$arch" "$SDE")
+    "$PS/bin/gvxidx" manifest "$REL/vfs-sds.idx" "$REL/manifest.json" "$head
+"
     cp "$REPO/packaging/install.sh" "$DIST/install.sh"; chmod 755 "$DIST/install.sh"
     cp "$REPO/README.md" "$DIST/README.md"
-    arch=$ARCH; case "$arch" in aarch64) arch=arm64 ;; amd64) arch=x86_64 ;; esac
-    printf 'RELEASE_OS=%s\nRELEASE_ARCH=%s\nRELEASE_VERSION=%s\nRELEASE_BUILD=%s\nRELEASE_ABI=%s\nRELEASE_STAMP=%s\n' \
-        "$OS" "$arch" "$VERSION" "$BUILDNO" "$(port_stamp)-$(mod_stamp)" "$STAMP" > "$DIST/release.info"
+    printf 'RELEASE_ID=%s\nRELEASE_OS=%s\nRELEASE_ARCH=%s\nRELEASE_VERSION=%s\nRELEASE_BUILD=%s\nRELEASE_STAMP=%s\n' \
+        "$ID" "$OS" "$arch" "$VERSION" "$BUILDNO" "$STAMP" > "$DIST/release.info"
+    cp "$DIST/release.info" "$REL/release.info"
 fi
 
 # ------------------------------------------------------------------ install
 if [ -n "$NOINSTALL" ]; then
-    echo "Not installed (--no-install).  To install or upgrade: $DIST/install.sh"
+    echo "Not installed (--no-install).  To install: $DIST/install.sh"
     exit 0
 fi
 exec "$DIST/install.sh" $IARGS

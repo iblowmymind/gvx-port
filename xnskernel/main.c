@@ -14,6 +14,8 @@
 #include "xnsk.h"
 #include <time.h>
 #include "xnsproto.h"
+#include "rt_fs.h"
+#include "layout.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -49,7 +51,8 @@ static void add_devname(const char *name, const char *driver)
 
 static void load_autopush(const char *path)
 {
-    FILE *f = fopen(path, "r");
+    char hp[1024];
+    FILE *f = rt_fs_host(path, 0, hp, sizeof hp) ? fopen(hp, "r") : NULL;
     if (!f) { rt_log("xnsk: no autopush file %s", path); return; }
     char line[512];
     while (fgets(line, sizeof line, f) && napush < 32) {
@@ -679,7 +682,7 @@ static int le_time_server(struct leep *e, const uint8_t *f, uint32_t n)
     t[1] = 2; t[3] = 2;
     t[4] = xt >> 24; t[5] = xt >> 16; t[6] = xt >> 8; t[7] = xt;
     /* daylight saving: first and last day of this year's DST period (0 = none), from the
-       host zone, like the "LinuxLocal" entry tools/activate.sh adds to localTimeParameters */
+       host zone, like the "LinuxLocal" entry gvxctl adds to localTimeParameters */
     {
         int start = 0, end = 0, prev = -1, y = lt.tm_year;
         for (int d = 0; d < 366; d++) {
@@ -750,8 +753,11 @@ static char ether_dir[256], ether_me[300];
        [NetHub]
        host = localhost
        port = 3333
-   A hub that is not there (yet, or any more) is tried again every few seconds. */
-static int nethub_on, nethub_fd = -1, nethub_port = 3333;
+       max_frame = 1024                (the largest frame sent; 64 to 1514)
+   A hub that is not there (yet, or any more) is tried again every few seconds.  Frames
+   longer than max_frame are not sent (and logged): the default, 1024, is the size Dodo's
+   hub is compatible with; hubs that forward full Ethernet frames take max_frame = 1514. */
+static int nethub_on, nethub_fd = -1, nethub_port = 3333, nethub_max_frame = 1024;
 static char nethub_host[256] = "localhost";
 static uint8_t nethub_buf[4096];
 static size_t nethub_have;
@@ -839,26 +845,11 @@ static char *cfg_trim(char *s)
     while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n')) *--e = 0;
     return s;
 }
+/* the XNS settings: $GVX_XNSK_CONFIG (gvxctl names the install's file) */
 static void cfg_path(char *out, size_t n)
 {
-    const char *e = getenv("GVX_XNSK_CONFIG"), *root = getenv("GVX_ROOT");
-    *out = 0;
-    if (e && *e) { snprintf(out, n, "%s", e); return; }
-    char r[1024];
-    if (root && *root) snprintf(r, sizeof r, "%s", root);
-    else {
-        /* no overlay root: this program is ROOT/opt/XSoft/GVX/native/xnskernel */
-        char exe[1024], *q;
-        if (!rt_hpath("/opt/XSoft/GVX/native/xnskernel", exe, sizeof exe) || !realpath(exe, r)) return;
-        for (int i = 0; i < 5 && (q = strrchr(r, '/')); i++) *q = 0;
-        if (!*r) return;                      /* installed in /: no install directory */
-    }
-    size_t l = strlen(r);
-    while (l > 1 && r[l - 1] == '/') r[--l] = 0;
-    char *q = strrchr(r, '/');
-    if (!q) return;
-    *q = 0;
-    snprintf(out, n, "%s/xnskernel.cfg", r);
+    const char *e = getenv("GVX_XNSK_CONFIG");
+    snprintf(out, n, "%s", e && *e ? e : "");
 }
 static void cfg_load(void)
 {
@@ -894,6 +885,10 @@ static void cfg_load(void)
             int pn = atoi(v);
             if (pn > 0 && pn < 65536) nethub_port = pn;
             else rt_log("xnsk: %s: bad NetHub port \"%s\"", path, v);
+        } else if (!strcasecmp(sect, "NetHub") && !strcasecmp(k, "max_frame")) {
+            int mf = atoi(v);
+            if (mf >= 64 && mf <= 1514) nethub_max_frame = mf;
+            else rt_log("xnsk: %s: bad NetHub max_frame \"%s\" (64 to 1514)", path, v);
         }
     }
     fclose(f);
@@ -951,6 +946,11 @@ static void nethub_connect(void)
 static void nethub_tx(const uint8_t *f, size_t n)
 {
     uint8_t b[2 + 1600];
+    if (n > (size_t)nethub_max_frame || n > 1514) {
+        static unsigned dropped;
+        if (dropped++ < 10) rt_log("xnsk: nethub: a %zu-byte frame is longer than max_frame %d: not sent", n, nethub_max_frame);
+        return;
+    }
     if (n < 60) { memset(b + 2 + n, 0, 60 - n); }   /* the Ethernet minimum */
     memcpy(b + 2, f, n);
     if (n < 60) n = 60;
@@ -1248,14 +1248,14 @@ static void le_install(void)
        Clearinghouse records, so it must not change.  It is kept in the install
        (/opt/XSoft/Comm/hostid.<uid>), made the first time from the host id and the user
        (every user's GlobalView is a host of its own on the segment); GVX_XNS_HOSTID
-       overrides it. */
+       overrides it.  In a session it is data/port-services/xns-hostid. */
     uint32_t h = (uint32_t)gethostid() ^ ((uint32_t)getuid() * 2654435761u);
     const char *mx = getenv("GVX_XNS_HOSTID");
     if (mx && *mx) h = (uint32_t)strtoul(mx, NULL, 16);
     else {
-        char gp[64], hp[1024], line[64];
-        snprintf(gp, sizeof gp, "/opt/XSoft/Comm/hostid.%u", (unsigned)getuid());
-        const char *path = rt_hpath(gp, hp, sizeof hp);
+        char hp[1024], line[64];
+        const char *path = NULL;
+        if (rt_layout) path = gvx_layout_path(rt_layout, rt_layout->data, "port-services/xns-hostid", hp, sizeof hp);
         FILE *hf = path ? fopen(path, "r") : NULL;
         uint32_t saved = 0;
         if (hf) {

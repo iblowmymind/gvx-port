@@ -95,10 +95,12 @@ jobs:
           . build/release.info
           B=GlobalView-$RELEASE_VERSION-${{ matrix.platform }}
           mkdir -p dist/$B
-          [ ! -e build/root/opt/XSoft/GVX/system/ns ] || { echo "an NS volume is in the build"; exit 1; }
+          R=build/release/$RELEASE_ID
+          [ ! -e "$R/root/opt/XSoft/GVX/system/ns" ] || { echo "an NS volume is in the build"; exit 1; }
+          [ ! -e "$R/root/opt/XSoft/License/license.dat" ] || { echo "a license is in the build"; exit 1; }
           [ -x build/install.sh ] && cmp -s build/install.sh packaging/install.sh || { echo "install.sh is not in the build"; exit 1; }
           # the distribution is build/ without the working files
-          (cd build && tar cf - --exclude=./.work .) | (cd dist/$B && tar xpf -)
+          (cd build && tar cf - --exclude=./.work --exclude=./make .) | (cd dist/$B && tar xpf -)
           (cd dist && tar czf "$B.tar.gz" "$B")
           ls -la dist
           echo "TARBALL=dist/$B.tar.gz" >> "$GITHUB_ENV"
@@ -111,27 +113,24 @@ jobs:
           d=$(mktemp -d)
           tar xzf "$TARBALL" -C "$d"
           "$d"/GlobalView-*/install.sh --yes --no-license --sds no --prefix "$d/inst" --bin "$d/bin"
-          test ! -e "$d/inst/root/opt/XSoft/SDS"
-          test ! -e "$d/inst/root/opt/XSoft/GVX/newAppls/GVDS:_Clearinghouse:_Service"
+          grep -q '^sds = false' "$d/inst/config/gvx-port.toml"
           "$d"/GlobalView-*/install.sh --yes --no-license --sds yes --prefix "$d/inst2" --bin "$d/bin2"
-          test -e "$d/inst2/root/opt/XSoft/SDS"
-          test -f "$d/inst2/root/.sparc-originals/opt/XSoft/SDS/scsx/bs5800/etc/fixval"
-          file "$d/inst2/root/opt/XSoft/GVX/system/bin/GVXPackage"
-          # the same version again: nothing to do; an upgrade keeps what is not the release's
-          "$d"/GlobalView-*/install.sh --yes --prefix "$d/inst2" | grep "nothing to do"
-          mkdir -p "$d/inst2/root/opt/XSoft/GVX/system/ns" "$d/inst2/root/opt/XSoft/SDS/XNSfileServers/Vol" \
-            "$d/inst2/root/.sparc-originals/opt/XSoft/SDS/scsx/bs5800/bin"
-          echo data > "$d/inst2/root/opt/XSoft/GVX/system/ns/IDMap"; echo data > "$d/inst2/root/opt/XSoft/SDS/XNSfileServers/Vol/file"
-          echo copied-original > "$d/inst2/root/.sparc-originals/opt/XSoft/SDS/scsx/bs5800/bin/upgrade-copied-original"
+          grep -q '^sds = true' "$d/inst2/config/gvx-port.toml"
+          R=$(readlink -f "$d/inst2/releases/current" 2>/dev/null || (cd "$d/inst2/releases/current" && pwd -P))
+          test -f "$R/variants/sds/opt/XSoft/SDS/scsx/bs5800/etc/fixval"
+          test -x "$R/port-root/.gvx-native/opt/XSoft/GVX/system/bin/GVXPackage"
+          "$d/bin2/gvxctl" config check
+          "$d/bin2/gvxctl" sh -c 'test -f /opt/XSoft/SDS/scsx/bs5800/etc/fixval && test -d /opt/XSoft/GVX/system/bin'
+          # the same release again: nothing to do; data/ is never touched
+          mkdir -p "$d/inst2/data/ns"; echo data > "$d/inst2/data/ns/IDMap"
+          "$d"/GlobalView-*/install.sh --yes --prefix "$d/inst2" | grep "installed already"
           "$d"/GlobalView-*/install.sh --yes --force --prefix "$d/inst2"
-          test -s "$d/inst2/root/opt/XSoft/GVX/system/ns/IDMap" && test -s "$d/inst2/root/opt/XSoft/SDS/XNSfileServers/Vol/file"
-          test "$(cat "$d/inst2/root/.sparc-originals/opt/XSoft/SDS/scsx/bs5800/bin/upgrade-copied-original")" = copied-original
-          test -x "$d/inst2/root/opt/XSoft/GVX/system/bin/GVXPackage"
+          test -s "$d/inst2/data/ns/IDMap"
           # the programs need nothing a user's machine may lack
           if [ "$RUNNER_OS" = macOS ]; then
-            ! otool -L "$d/inst2/root/opt/XSoft/GVX/system/bin/GVXPackage" "$d/inst2/root/opt/XSoft/GVX/native/x8proxy" | grep -E "homebrew|/usr/local/(opt|Cellar)"
+            ! otool -L "$R/port-root/.gvx-native/opt/XSoft/GVX/system/bin/GVXPackage" "$R/port-services/bin/x8proxy" | grep -E "homebrew|/usr/local/(opt|Cellar)"
           else
-            ! ldd "$d/inst2/root/opt/XSoft/GVX/system/bin/GVXPackage" | grep -E "not found|quadmath"
+            ! ldd "$R/port-root/.gvx-native/opt/XSoft/GVX/system/bin/GVXPackage" | grep -E "not found|quadmath"
           fi
 
       - uses: actions/upload-artifact@v4

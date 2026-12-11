@@ -1,0 +1,37 @@
+#!/bin/sh
+# Solaris swap(1M) emulation: -s summary and -l listing
+if [ -r /proc/meminfo ]; then
+    case "$1" in
+    -l) awk '/SwapTotal/{t=$2}/SwapFree/{f=$2}END{print "swapfile             dev  swaplo blocks   free";
+         printf "/dev/swap            0,0      16 %d %d\n", t*2, f*2}' /proc/meminfo ;;
+    *)  awk '/MemTotal/{mt=$2}/MemAvailable/{ma=$2}/MemFree/{mf=$2}/^Cached/{c=$2}/SwapTotal/{st=$2}/SwapFree/{sf=$2}
+         END{if(!ma)ma=mf+c; used=(mt-ma)+(st-sf); avail=ma+sf;
+             if(avail>2097151)avail=2097151;   # (see the macOS branch)
+             printf "total: %dk bytes allocated + %dk reserved = %dk used, %dk available\n", used*3/4, used/4, used, avail}' /proc/meminfo ;;
+    esac
+else   # macOS (no /proc/meminfo, no free): swap files are added on demand, so "available" is
+       # the reclaimable memory (vm_stat: free + inactive + speculative pages) plus the free
+       # swap (vm.swapusage), and at least the physical memory (hw.memsize)
+    PATH=$PATH:/usr/sbin:/usr/bin
+    mt=$(sysctl -n hw.memsize 2>/dev/null) || mt=
+    mt=$(( ${mt:-1073741824} / 1024 ))
+    ma=$(vm_stat 2>/dev/null | awk '/page size of/{ps=$(NF-1)}
+         /^Pages (free|inactive|speculative):/{n+=$NF}END{printf "%d\n", n*(ps?ps:4096)/1024}')
+    # "total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)" -> KB
+    read st su sf <<EOF
+$(sysctl -n vm.swapusage 2>/dev/null | awk '{for(i=1;i<NF;i++)if($i=="="){v=$(i+1);k=v+0;
+    if(v~/G$/)k*=1048576;else if(v~/M$/)k*=1024;else if(v!~/K$/)k/=1024;printf "%d ",k}}')
+EOF
+    st=${st:-0} sf=${sf:-0} ma=${ma:-0}
+    [ "$ma" -le "$mt" ] || ma=$mt
+    used=$((mt - ma + st - sf)) avail=$((ma + sf))
+    [ "$avail" -ge "$mt" ] || avail=$mt
+    # GlobalView's logon takes a large figure for none ("16777216k available", on a 16 GB
+    # machine: "WARNING - This Workstation has less than 10000 disk swap pages available");
+    # stay below 2 GB
+    [ "$avail" -le 2097151 ] || avail=2097151
+    case "$1" in
+    -l) echo "swapfile             dev  swaplo blocks   free"; echo "/dev/swap            0,0      16 $((st*2)) $((sf*2))" ;;
+    *)  echo "total: $((used*3/4))k bytes allocated + $((used/4))k reserved = ${used}k used, ${avail}k available" ;;
+    esac
+fi
