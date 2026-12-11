@@ -22,8 +22,10 @@ paper size setting in GlobalView), and hands the PDF to the host:
           the Desktop copy stays in place either way and is announced with
           notify-send.
 
-GVX_PRINT_ACTION=save|dialog|none overrides the choice (save skips the dialog, none only
-renders); GVX_PRINT_DIR sets where PDFs are saved.  --once FILE renders and presents one
+GVX_PRINT_ACTION=save|dialog|open|lp|none overrides the choice (gvxctl sets it from
+[printing] action): save skips the dialog, open hands the saved PDF to the desktop's viewer
+(xdg-open, macOS open), lp prints it with the host's lp (to $GVX_PRINTER, default the host's
+default printer), none only renders; GVX_PRINT_DIR sets where PDFs are saved.  --once FILE renders and presents one
 PCL file and exits (for testing).
 """
 import os, select, shutil, subprocess, sys, tempfile, threading, time
@@ -178,6 +180,18 @@ def present(pdf):
         return
     pdf = keep(pdf)
     if action == 'save':
+        return
+    if action in ('open', 'lp'):
+        if action == 'open':
+            cmd = ['open' if sys.platform == 'darwin' else 'xdg-open', pdf]
+        else:
+            printer = os.environ.get('GVX_PRINTER')
+            cmd = ['lp'] + (['-d', printer] if printer else []) + [pdf]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            log(f'{cmd[0]}: ' + ('done' if r.returncode == 0 else (r.stderr.strip() or f'status {r.returncode}')))
+        except OSError as e:
+            log(f'{cmd[0]}: {e}')
         return
     if sys.platform == 'darwin':
         r = subprocess.run(['osascript', '-l', 'JavaScript', '-e', MAC_DIALOG, pdf], capture_output=True, text=True)

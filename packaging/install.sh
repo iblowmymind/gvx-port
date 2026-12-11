@@ -133,8 +133,11 @@ else
     mv "$R/$ID.partial" "$R/$ID"
     rm -rf "$R/$ID.old"
 fi
-ln -sfn "$ID" "$R/current.new" && mv -f "$R/current.new" "$R/current" 2>/dev/null ||
-    { rm -f "$R/current"; ln -s "$ID" "$R/current"; rm -f "$R/current.new"; }
+# switch "current" in one step where mv can replace a link to a directory (-T); a plain
+# "mv -f" would move the new link into the old release instead
+ln -sfn "$ID" "$R/current.new"
+mv -Tf "$R/current.new" "$R/current" 2>/dev/null ||
+    { rm -f "$R/current.new"; ln -sfn "$ID" "$R/current"; }
 mkdir -p "$PREFIX/config" "$PREFIX/data" "$PREFIX/run" "$PREFIX/logs" "$PREFIX/bin"
 GVXCTL=$R/current/port-services/bin/gvxctl
 if [ -n "$FIRST" ]; then

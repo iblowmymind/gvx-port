@@ -2,7 +2,7 @@
 # data-root.sh: the confinement test of data/root, the session's changes to the release's
 # own directories.  Allowed: the whiteouts of the applications loaded from newAppls, the
 # workstation's settings in bwsdata, the host id and the install time stamps.  Anything
-# else fails the test.
+# else fails the test.  The installed release itself must be unchanged.
 . "$(dirname "$0")/lib.sh"
 d=$GVX_HOME/data/root
 [ -d "$d" ] || fail "no $d"
@@ -27,3 +27,11 @@ if [ -n "$bad" ]; then
     exit 1
 fi
 pass "data/root holds only the expected files ($wh newAppls whiteouts)"
+
+# the installed release is read-only for sessions: nothing is written into it (Python
+# byte code of the translator and tools included)
+rel=$(cd "$GVX_HOME/releases/current" 2>/dev/null && pwd -P)
+[ -n "$rel" ] || fail "no releases/current"
+w=$(find "$rel" \( -name __pycache__ -o \( -newer "$rel/release.info" ! -type d \) \) -print 2>/dev/null | head -n 20)
+[ -z "$w" ] || { say "FAIL: written into the release:"; echo "$w"; exit 1; }
+pass "nothing written into the release"

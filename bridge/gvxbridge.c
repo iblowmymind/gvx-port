@@ -38,6 +38,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/sysmacros.h>
+#endif
 #include <sys/time.h>
 #include <utime.h>
 #include <time.h>
@@ -165,8 +168,21 @@ static int vstat(const char *g, struct stat *st, int follow)
     struct vfs_stat v;
     enter();
     int r = follow ? vfs_stat(V, g, &v) : vfs_lstat(V, g, &v);
+    int e = errno;
+    if (r == 0) {
+        vstat_to_host(&v, st);
+        /* a file's device and inode are its host file's, as fstat of a descriptor opened
+           on it says (GNU cp compares them) */
+        static struct vfs_res res;
+        struct stat hs;   /* (inside: stat is the host's) */
+        if (S_ISREG(v.mode) && vfs_resolve(V, g, follow ? 0 : VFS_NOFOLLOW, &res) == 0 && res.host[0] &&
+            stat(res.host, &hs) == 0 && S_ISREG(hs.st_mode)) {
+            st->st_dev = hs.st_dev;
+            st->st_ino = hs.st_ino;
+        }
+    }
     leave();
-    if (r == 0) vstat_to_host(&v, st);
+    errno = e;
     return r;
 }
 #define IN(expr) ({ enter(); __typeof__(expr) r_ = (expr); int e_ = errno; leave(); errno = e_; r_; })
@@ -267,6 +283,67 @@ int close(int fd)
     return real_close(fd);
 }
 
+/* a duplicate of a guest directory's descriptor is that directory too (GNU rm and find
+   dup the descriptor they walk with, then unlinkat relative to the copy) */
+static void dfd_copy(int from, int to)
+{
+    if (to < 0 || to >= MAXFD || to == from) return;
+    free(dfd[to].g);
+    dfd[to].g = NULL;
+    if (from >= 0 && from < MAXFD && dfd[from].g) {
+        dfd[to].g = strdup(dfd[from].g);
+        dfd[to].dev = dfd[from].dev;
+        dfd[to].ino = dfd[from].ino;
+    }
+}
+int dup(int fd)
+{
+    REAL(dup);
+    int r = real_dup(fd);
+    if (r >= 0) dfd_copy(fd, r);
+    return r;
+}
+int dup2(int fd, int to)
+{
+    REAL(dup2);
+    int r = real_dup2(fd, to);
+    if (r >= 0) dfd_copy(fd, r);
+    return r;
+}
+int dup3(int fd, int to, int flags)
+{
+    REAL(dup3);
+    int r = real_dup3(fd, to, flags);
+    if (r >= 0) dfd_copy(fd, r);
+    return r;
+}
+static int fcntl_common(int (*real)(int, int, ...), int fd, int cmd, va_list ap)
+{
+    /* the third argument is an int or a pointer, passed alike */
+    void *arg = va_arg(ap, void *);
+    int r = real(fd, cmd, arg);
+    if (r >= 0 && (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC)) dfd_copy(fd, r);
+    return r;
+}
+int fcntl(int fd, int cmd, ...)
+{
+    REAL(fcntl);
+    va_list ap; va_start(ap, cmd);
+    int r = fcntl_common(real_fcntl, fd, cmd, ap);
+    va_end(ap);
+    return r;
+}
+int fcntl64(int fd, int cmd, ...)
+{
+    static int (*real_fcntl64)(int, int, ...);
+    if (!real_fcntl64) real_fcntl64 = (int (*)(int, int, ...))dlsym(RTLD_NEXT, "fcntl64");
+    if (!real_fcntl64) { REAL(fcntl); real_fcntl64 = real_fcntl; }
+    va_list ap; va_start(ap, cmd);
+    int r = fcntl_common(real_fcntl64, fd, cmd, ap);
+    va_end(ap);
+    return r;
+}
+
 /* ------------------------------------------------------------------ stat */
 int stat(const char *p, struct stat *st)
 {
@@ -334,6 +411,10 @@ int statx(int dirfd, const char *p, int flags, unsigned mask, struct statx *sx)
         sx->stx_nlink = (uint32_t)st.st_nlink;
         sx->stx_size = (uint64_t)st.st_size;
         sx->stx_ino = st.st_ino;
+        sx->stx_dev_major = major(st.st_dev);   /* (GNU cp compares them with fstat's) */
+        sx->stx_dev_minor = minor(st.st_dev);
+        sx->stx_rdev_major = major(st.st_rdev);
+        sx->stx_rdev_minor = minor(st.st_rdev);
         sx->stx_blksize = (uint32_t)st.st_blksize;
         sx->stx_blocks = (uint64_t)st.st_blocks;
         sx->stx_atime.tv_sec = st.st_atim.tv_sec;

@@ -323,7 +323,7 @@ int gvx_exec_argv(const struct gvx_exec *x, char *const argv[], char **out, int 
    environment of its own (the File Service's 58adm starts VCSR with one) */
 static const char *const session_env[] = {
     "GVX_HOME", "GVX_SESSION", "GVX_FAKEROOT", "GVX_LOG", "GVX_TRACE", "GVX_XNSK_SOCKET", "GVX_TEST_PAGESIZE",
-    "GVX_SHM_ARENA", "GVX_WAKE_PIPE", "GVX_PRINTER_DEV", "GVX_CACHE_STRICT", "GVX_MODPORT", "GVX_BRIDGE",
+    "GVX_SHM_ARENA", "GVX_WAKE_PIPE", "GVX_PRINTER_DEV", "GVX_CACHE_STRICT", "GVX_BRIDGE",
 };
 #define NSESSION_ENV (sizeof session_env / sizeof *session_env)
 
@@ -393,7 +393,7 @@ static int translate(const struct gvx_layout *L, const struct gvx_exec *x, void 
         if (nf >= 0) dup2(nf, 0);
         unsetenv("GVX_SESSION");
         unsetenv("LD_PRELOAD");
-        execlp("python3", "python3", "-I", tool, x->src, out, "--work", work, (char *)NULL);
+        execlp("python3", "python3", "-I", "-B", tool, x->src, out, "--work", work, (char *)NULL);
         _exit(127);
     }
     int st;

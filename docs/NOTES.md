@@ -181,7 +181,7 @@ configuration gives a standalone workstation.  Three more pieces were needed:
 - xnsstart -r (first argument) enables XNS routing.  `init_genesis` writes
   `IsGenesis:TRUE` only on a router, and only before GVX runs, since GVX changes the router
   state; a Genesis file with an empty network number is regenerated.
-  GVX_XNS_ROUTER=no turns routing off.
+  `router = false` under `[xns]` turns routing off.
 - xnskernel's loopback `le` delivers broadcast frames to the sending stream as well, as
   Solaris' le driver does.  Without that, the Clearinghouse never hears its own clients'
   expanding-ring broadcasts (PEX socket 20, client type 2), and Initialize Network retries
@@ -244,7 +244,7 @@ host:N (startgvx keeps a "unix:N" display as it is).
 Two working paths, both ending in a PDF at the job's paper size that is saved on the Desktop
 before the host's print dialog is shown (macOS: active Desktop and PDFKit print panel; Linux:
 XDG Desktop and GTK print dialog when python3-gi/Poppler are there).  The Desktop copy stays
-in place whether printing succeeds or not (`GVX_PRINT_ACTION=save|dialog|none`,
+in place whether printing succeeds or not (`[printing] action`: save, dialog, open, lp;
 `GVX_PRINT_DIR`).
 
 * **Local Printing (main path).** The HP LaserJet III print manager (`--printer` in
@@ -268,7 +268,7 @@ in place whether printing succeeds or not (`GVX_PRINT_ACTION=save|dialog|none`,
   before the PFB segments) so no interpreter substitutes Courier, then either hands the job to
   the host's `lp` or converts it with Ghostscript to PDF and drops it in
   `run/printer/jobs/` for gvx-printd (GlobalView runs lp as xwssysu).  Paper Size
-  Default = Letter (`GVX_PAPER`), A4/Legal/... are honoured from the job.
+  Default = Letter (`[printing] paper`), A4/Legal/... are honoured from the job.
 * Fonts with no PostScript counterpart (Optima on the CD's samples) raise GlobalView's own
   "Font Interrupt" sheet; on the Local Printer an Error Sheet lists substitutions.
 
@@ -356,7 +356,9 @@ not part of `make test`; the logon password comes from `GVX_TEST_PASSWORD`.  On 
 that booted before: `failed-start.sh` (an X display that cannot be opened, `sds = true`
 without `variants/sds`), `forced-kill.sh supervisor|both|gvxpackage` (kill -9 of gvxctl, of
 gvxctl and its watchdog, of GVXPackage: nothing of the session is left within 15 s) and
-`sds.sh` (fixval's stamp, px2.v2, `gvxctl fileservice` with and without a session).
+`sds.sh` (fixval's stamp, px2.v2, `gvxctl fileservice` with and without a session), `no-port-scripts.sh` (no
+shell script of the port in the release, none run in a traced boot) and `data-root.sh`
+(what the session wrote into data/root; nothing written into the release).
 
 ## Session supervision
 
@@ -372,6 +374,57 @@ process, five seconds, SIGKILL for the rest, the semaphores of `run/ipc.list` re
 the next `gvxctl start`, `stop` or `status` finds the stale `run/` and does it.  A step of
 the start that fails (xnskernel, tihelper, x8proxy) tears down what was started and exits
 non-zero; the display and the SDS variant are checked before anything starts.
+
+## Configuration, generated files, environment
+
+`config/gvx-port.toml` is the only place for settings (`gvxctl config default | check |
+show`; unknown keys and values out of range are errors).  gvxctl turns it into the
+session's arguments and files: xnskernel gets the network backend as arguments (`-b -i -H
+-P -M -x`; there is no xnskernel.cfg), x8proxy `-geometry`, startgvx the default boot
+switches, the runtime `[vfs]` through `GVX_SESSION` ("<release>:<sds|nosds>[/on|off]:<home>"
+and one more line per host directory).  Generated per session into `run/gen` (a layer
+above port-root): `/etc/passwd`, `/etc/group`, `/etc/mnttab`, the boot switches
+(`DefaultStartupSW.data`, `U` from `standalone`), the local time zone (`[session] timezone`),
+the UNIX Printing printers, and `/opt/XSoft/Comm/bin/xnsup` (an sh script that only states
+the XNS settings; gvxctl starts xnsstart and tihelper itself).
+
+The Solaris commands GlobalView's scripts run (`swap`, `psrinfo`, `autopush`, `ipcs`, `lp`,
+`lpstat`, `cancel`) are one C program, `gvxapplets`, copied into port-root under each name
+(gvsh takes them over later).  No shell script of the port runs during a session; Xerox's
+own scripts (startgvx, XWSScript, ...) still run under the host shell through the bridge.
+
+Environment variables: `tests/check-env.sh` (part of `make test`) lists every `GVX_` name
+the sources use, in groups, and fails on an unlisted one.  Set by the user: `GVX_HOME`,
+`GVX_TRACE`, `GVX_CACHE_STRICT`.  Set by gvxctl for the session's programs: `GVX_SESSION`,
+`GVX_CWD`, `GVX_VCRED`, `GVX_FAKEROOT`, `GVX_LOG`, `GVX_XNSK_SOCKET`, `GVX_VPS`,
+`GVX_HOST_DISPLAY`, `GVX_PRINTER_DEV`, `GVX_PRINT_DROP`, `GVX_PRINT_ACTION`, `GVX_PRINTER`,
+`GVX_PAPER`, `GVX_SUPERVISED`, `GVX_BRIDGE`.  Developer switches of the runtime: see
+"Runtime debugging aids".  The build's (`GVX_CC_LAUNCHER`, `GVX_CFLAGS`, `GVX_RTOBJ`, the mock
+install's `GVX_STANDALONE`, `GVX_XNS_DOMAIN`, `GVX_XNS_ORG`, `GVX_PRINTER_MODEL`) and the
+session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`).  Kept until their feature goes: the
+`local` network (`GVX_XNS_ETHER`, `GVX_XNS_ETHER_DIR`) and the Python printing tools
+(`GVX_PRINT_DIR`, `GVX_PRINT_KEEP_PCL`, `GVX_LP_KEEP`, `GVX_PSFONTS`).
+
+## File Service with a Clearinghouse
+
+With a Clearinghouse in the session (Initialize Network done, GlobalView running),
+`gvxctl fileservice` gets through Logon, Enable, Register Server, Installer > Install
+Service, Start Services, Create Volume, Online Volume (which registers the volume as
+`<name>:<domain>:<org>`) and Delete Volume.  Everything lands in `data/sds`: `scsx/bs5800`
+(adm, bin, .StableData, whiteouts of the installer's FS directory) and `XNSfileServers/`.
+Install Service runs Xerox's `FS/install` under the host shell, which needed two bridge
+fixes: `stat`/`statx` of a file give its host file's device and inode, as `fstat` of the
+descriptor does (GNU cp: "replaced while being copied"); and a duplicate (`dup`, `dup2`,
+`dup3`, `fcntl(F_DUPFD*)`) of a guest directory's descriptor is that directory too (GNU rm
+-r unlinks relative to a duplicate; without it the release's entries were "No such file"
+and the directory "not empty").
+
+Open: Add File Drawer stops at "Owner's name" with "User, alias, or group name could not be
+validated" for `Admin` and `Admin:Home:Xerox`.  The validation is a PEX exchange of
+tihelper (`/dev/pextim`) that gets no answer: five `t_rcvuderr` with error 0x8000003E
+(ETIME), three seconds apart.  p10.v5 logs "Server is attached to network number: 0" and
+"Server entry validation failed" the same way, while the Clearinghouse is on network 1 and
+the Courier (SPP) calls of 58adm work.  To be followed with the network work (NetHub).
 
 ## Online help (Dec 5)
 The GVX Online Help button (a CUSP button: `EXECUTE UNIX '/online/online'`) runs the

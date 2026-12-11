@@ -86,7 +86,15 @@ int gvx_layout_init(struct gvx_layout *L, const char *home, const char *release_
     for (int i = 0; gvx_layout_host_prefixes[i]; i++)
         if (add_host(L, gvx_layout_host_prefixes[i]) < 0) return -1;
     if (*L->host_home && add_host(L, L->host_home) < 0) return -1;
+    L->casefold = VFS_CASEFOLD_AUTO;
+    L->first_extra = L->nmounts;
     return 0;
+}
+
+int gvx_layout_add_host(struct gvx_layout *L, const char *path)
+{
+    if (!path || path[0] != '/') { errno = EINVAL; return -1; }
+    return add_host(L, path);
 }
 
 int gvx_layout_from_env(struct gvx_layout *L)
@@ -95,19 +103,47 @@ int gvx_layout_from_env(struct gvx_layout *L)
     if (!home || !*home || !s || !*s) return 0;
     const char *c1 = strchr(s, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
     if (!c1 || !c2 || c1 == s || (size_t)(c1 - s) >= 256) { errno = EINVAL; return -1; }
-    char id[256], var[16];
+    char id[256], var[32];
     snprintf(id, sizeof id, "%.*s", (int)(c1 - s), s);
+    if ((size_t)(c2 - c1 - 1) >= sizeof var) { errno = EINVAL; return -1; }
     snprintf(var, sizeof var, "%.*s", (int)(c2 - c1 - 1), c1 + 1);
-    int sds;
+    int sds, cf = VFS_CASEFOLD_AUTO;
+    char *slash = strchr(var, '/');
+    if (slash) {
+        *slash++ = 0;
+        if (!strcmp(slash, "on")) cf = VFS_CASEFOLD_ON;
+        else if (!strcmp(slash, "off")) cf = VFS_CASEFOLD_OFF;
+        else { errno = EINVAL; return -1; }
+    }
     if (!strcmp(var, "sds")) sds = 1;
     else if (!strcmp(var, "nosds")) sds = 0;
     else { errno = EINVAL; return -1; }
-    return gvx_layout_init(L, home, id, sds, c2 + 1) < 0 ? -1 : 1;
+    /* the home directory, then the further host directories, one per line */
+    char hh[VFS_PATH_MAX];
+    const char *rest = c2 + 1, *nl = strchr(rest, '\n');
+    size_t hl = nl ? (size_t)(nl - rest) : strlen(rest);
+    if (hl >= sizeof hh) { errno = ENAMETOOLONG; return -1; }
+    snprintf(hh, sizeof hh, "%.*s", (int)hl, rest);
+    if (gvx_layout_init(L, home, id, sds, hh) < 0) return -1;
+    L->casefold = cf;
+    while (nl) {
+        rest = nl + 1;
+        nl = strchr(rest, '\n');
+        size_t l = nl ? (size_t)(nl - rest) : strlen(rest);
+        if (l >= sizeof hh) { errno = ENAMETOOLONG; return -1; }
+        snprintf(hh, sizeof hh, "%.*s", (int)l, rest);
+        if (gvx_layout_add_host(L, hh) < 0) return -1;
+    }
+    return 1;
 }
 
 const char *gvx_layout_session(const struct gvx_layout *L, char *buf, size_t n)
 {
-    snprintf(buf, n, "%s:%s:%s", L->release_id, L->sds ? "sds" : "nosds", L->host_home);
+    size_t o = (size_t)snprintf(buf, n, "%s:%s%s:%s", L->release_id, L->sds ? "sds" : "nosds",
+                                L->casefold == VFS_CASEFOLD_ON ? "/on" : L->casefold == VFS_CASEFOLD_OFF ? "/off" : "",
+                                L->host_home);
+    for (int i = L->first_extra; i < L->nmounts && o < n; i++)
+        o += (size_t)snprintf(buf + o, n - o, "\n%s", L->mounts[i].guest);
     return buf;
 }
 
@@ -125,7 +161,7 @@ struct vfs *gvx_layout_vfs(const struct gvx_layout *L, uint32_t uid, uint32_t gi
         .index = L->index, .release = L->release,
         .gen = stat(L->gen, &st) == 0 && S_ISDIR(st.st_mode) ? L->gen : NULL,
         .mounts = L->mounts, .nmounts = L->nmounts,
-        .casefold = VFS_CASEFOLD_AUTO, .uid = uid, .gid = gid,
+        .casefold = L->casefold, .uid = uid, .gid = gid,
     };
     return vfs_new(&p);
 }

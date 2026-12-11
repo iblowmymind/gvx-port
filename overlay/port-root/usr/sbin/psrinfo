@@ -1,7 +1,0 @@
-#!/bin/sh
-n=${GVX_VPS:-$(nproc 2>/dev/null || /usr/sbin/sysctl -n hw.ncpu 2>/dev/null || echo 1)}
-i=0
-while [ $i -lt $n ]; do
-    echo "$i	on-line   since 01/01/98 00:00:00"
-    i=$((i+1))
-done

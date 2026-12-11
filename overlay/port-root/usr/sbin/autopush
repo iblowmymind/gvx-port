@@ -1,3 +1,0 @@
-#!/bin/sh
-# autopush(1M): the xnskernel STREAMS host applies autopush configurations itself
-exit 0

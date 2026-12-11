@@ -10,7 +10,9 @@
  *
  * A session is named by the environment of every process that belongs to it:
  *   GVX_HOME     the install directory
- *   GVX_SESSION  "<release id>:<sds|nosds>:<host home directory>"  (set by gvxctl)
+ *   GVX_SESSION  "<release id>:<sds|nosds>[/<casefold on|off>]:<host home directory>"
+ *                followed by "\n<host directory>" for each further host passthrough
+ *                (config/gvx-port.toml's [vfs]; set by gvxctl)
  * The same layout gives every program of the session (the runtime, the shell bridge,
  * gvxctl) the same view of the file system.
  */
@@ -25,6 +27,8 @@ struct gvx_layout {
     char release_id[256];
     int sds;
     char host_home[VFS_PATH_MAX];   /* the user's real home directory (host passthrough) */
+    int casefold;                   /* VFS_CASEFOLD_* of the view */
+    int first_extra;                /* mounts[first_extra..]: gvx_layout_add_host's */
     char release[VFS_PATH_MAX];     /* <home>/releases/<id> */
     char index[VFS_PATH_MAX];       /* <release>/vfs-<variant>.idx */
     char data[VFS_PATH_MAX], run[VFS_PATH_MAX], logs[VFS_PATH_MAX], gen[VFS_PATH_MAX];
@@ -36,6 +40,9 @@ struct gvx_layout {
 /* Fill L for install directory HOME, release ID and variant; host_home may be NULL or ""
    (no home directory passthrough).  Returns 0, or -1 with errno (ENAMETOOLONG, EINVAL). */
 int gvx_layout_init(struct gvx_layout *L, const char *home, const char *release_id, int sds, const char *host_home);
+/* one more host directory the guest sees as itself (an absolute path; one below a host
+   passthrough already there adds nothing).  0, or -1 (ENOSPC, ENAMETOOLONG, EINVAL) */
+int gvx_layout_add_host(struct gvx_layout *L, const char *path);
 /* From the environment (GVX_HOME, GVX_SESSION): 1 = a session, 0 = none, -1 = malformed */
 int gvx_layout_from_env(struct gvx_layout *L);
 /* the GVX_SESSION value for L (into buf) */

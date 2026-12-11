@@ -4,7 +4,8 @@
 # File Service's server px2.v2 runs, gvxctl fileservice reaches 58adm's prompt and
 # "Show Server" answers, Quit ends it; then stops the session; then gvxctl fileservice
 # without a session (the network services started for it, and stopped after it).  (Without a Clearinghouse
-# "Show Server" answers with a failure; that is an answer.)  data-root.sh afterwards checks
+# "Show Server" answers with a failure, "Show Server : ..."; that is an answer.  With a
+# registered server it lists the server, "Full Name: ...".)  data-root.sh afterwards checks
 # that the files fixval stamped are in data/sds, not data/root.
 . "$(dirname "$0")/lib.sh"
 need xdotool tmux
@@ -27,10 +28,11 @@ keys() {
 }
 if ! wait_for 60 "58adm's prompt" prompt; then screen; $T kill-server; fail "no prompt from 58adm"; fi
 keys "Show Server"
-if ! wait_for 60 "Show Server answered" sh -c "$T capture-pane -p -t fs | grep -q '^Show Server :'"; then
+answer='^Show Server :|^Full Name:'
+if ! wait_for 60 "Show Server answered" sh -c "$T capture-pane -p -t fs | grep -Eq '$answer'"; then
     screen; $T kill-server; fail "Show Server gave no answer"
 fi
-screen | grep '^Show Server :' | sed 's/^/  /'
+screen | grep -E "$answer" | sed 's/^/  /'
 wait_for 30 "prompt" prompt || true
 keys "Quit"
 if ! wait_for 30 "58adm ended" sh -c "$T capture-pane -p -t fs | grep -q '^FS-EXIT 0'"; then
