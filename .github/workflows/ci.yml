@@ -1,0 +1,98 @@
+# CI: every push and pull request.  The full build (build.sh --no-install) and the unit
+# tests on Linux x86-64, macOS arm64 and macOS x86-64.
+#
+# Caches: the GlobalView CD images (key: their pinned sha256 list), and ccache per OS and
+# architecture (the settings release.yml uses: compiler checked by content, no directory
+# in the hash).  Logs are uploaded when a job fails.
+name: ci
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: macos-15
+            platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build tools
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q
+            sudo apt-get install -yq clang csh libarchive-tools x11-utils x11-xserver-utils libx11-dev libxau-dev ccache
+          else
+            brew install pkg-config ccache
+            brew install --cask xquartz
+            echo /opt/X11/bin >> "$GITHUB_PATH"
+            echo PKG_CONFIG_PATH=/opt/X11/lib/pkgconfig >> "$GITHUB_ENV"
+          fi
+          { echo "CCACHE_DIR=$HOME/.ccache"; echo GVX_CC_LAUNCHER=ccache; echo CCACHE_NOHASHDIR=1
+            echo CCACHE_COMPILERCHECK=content; echo CCACHE_MAXSIZE=4G
+            echo CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime; } >> "$GITHUB_ENV"
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-ci-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-ci-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Compiler cache statistics (start)
+        run: ccache -z && ccache -s | tail -3
+
+      - name: Restore the GlobalView CDs
+        uses: actions/cache@v4
+        with:
+          path: media
+          key: gvx-media-${{ hashFiles('packaging/media.sha256') }}
+
+      - name: Fetch the GlobalView CDs from bitsavers (on a cache miss)
+        run: |
+          mkdir -p media
+          for f in $(awk '{print $2}' packaging/media.sha256); do
+            [ -s media/$f ] && continue
+            for m in https://bitsavers.trailing-edge.com https://bitsavers.org http://www.bitsavers.org; do
+              curl -fL --retry 3 -o media/$f "$m/bits/Xerox/XSoft/GVX/$f" && break
+            done
+          done
+          (cd media && if command -v sha256sum >/dev/null; then sha256sum -c ../packaging/media.sha256; else shasum -a 256 -c ../packaging/media.sha256; fi)
+
+      - name: Unit tests
+        run: make test
+
+      - name: Full build (build.sh --no-install)
+        run: |
+          ./build.sh --no-install \
+            --cd21 media/600E68551_GVX_Ver_2.1_SDS_Ver_14.0.iso.gz --cd233 media/GVX_2.3.3_19990422.iso.gz
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -s
+
+      - name: Logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.platform }}
+          path: |
+            build/.work/build/*.out
+            build/.work/build/*.log
+          if-no-files-found: ignore
