@@ -41,4 +41,9 @@ int applet_banner(const char *text, char *out, size_t n);
 
 /* ifconfig IFACE: the XNS interface le0 is up; any other: -1 (no such interface) */
 int applet_ifconfig(const char *iface, char *out, size_t n);
+/* sort: Solaris' obsolete key options (+POS1 [-POS2], fields and characters counted from 0)
+   as -k options (counted from 1), for a sort that has only those; the other arguments as
+   they are.  bufs holds the new options (max entries of 32 bytes).  Returns the new argc
+   (out has room for argc + 1 entries), or -1 (a key that is not a number). */
+int applet_sort_args(int argc, char **argv, char **out, char (*bufs)[32], int max);
 #endif
