@@ -57,9 +57,10 @@ printer engine (and GVDS print-service engine): **HP LaserJet III** (PCL5).
   (the module cache), `ns`, `port`, `xnskernel`, `images`, `nsls`.  The build uses it, and
   the release ships it in port-services/bin with the runtime's headers and objects
   (port-services/{runtime,vfs,rtobj}) for the run-time fallback.  It replaced the Python
-  translator (sparc2c.py and the tools around it) after giving byte-identical C on the whole
-  corpus (every program, driver and NS module of both variants); its unit test compares a
-  set of assembled ELFs with golden output in tests/fixtures/gvxtranslate.
+  translator (sparc2c.py and the tools around it), which was deleted once the C version gave
+  byte-identical C on the whole corpus (every program, driver and NS module of both
+  variants); its unit test compares a set of assembled ELFs with golden output in
+  tests/fixtures/gvxtranslate.
 
 ## Licensing (FLEXlm 2.x client inside gvx.initiator)
 
@@ -125,7 +126,7 @@ loads ~133 application modules natively and shows the Logon Option Sheet.  Also 
 GVDS "Server Log" saying the Genesis file is missing in /xws/svc/SYS (run SDS init_genesis).
 Fixes on the way there: blocking STREAMS waits must ignore O_NONBLOCK (PCR sets it on every
 descriptor); XNS descriptors must fstat as S_IFCHR (PCR classifies channels by fstat); the module
-cache must be (re)filled after newAppls install (tools/modport.py scan).
+cache must be (re)filled after newAppls install (now `gvxtranslate modules`).
 
 ## Status notes (Dec 4, afternoon)
 
@@ -329,7 +330,7 @@ An install is owned by an ordinary user, in any directory, with nothing created 
 - **macOS**: `runtime/host.h` (memfd, executable path, mount table, statfs/stat fields,
   missing flags), symbolic errno map, binary128 quad floats emulated in double, direct
   stack switch instead of the deprecated ucontext calls (also used on Linux), Mach-O image
-  embedding and `-bundle -undefined dynamic_lookup` modules (`tools/hostcc.py`), weak
+  embedding and `-bundle -undefined dynamic_lookup` modules (gvxtranslate), weak
   definitions for the native-program hook, SysV shared memory as mapped files
   (macOS's SysV limits are a few MB, PCR uses 32 MB segments), SIGBUS ->
   SIGSEGV for protection faults, x18 left alone on arm64, getpeereid for xnskernel, an
