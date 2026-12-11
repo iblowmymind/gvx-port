@@ -178,11 +178,12 @@ static int uname_cmd(int argc, char **argv)
 }
 
 /* date with a time to set (mmddHHMM[[cc]yy][.SS]): accepted, the clock is not changed;
-   the date is printed as Solaris does after setting it */
+   the date is printed as Solaris does after setting it.  (xnstime writes the year as years
+   since 1900: "126" for 2026, so an odd number of digits is a time to set too.) */
 static int is_settime(const char *a)
 {
     size_t l = strspn(a, "0123456789");
-    if (l < 8 || l > 12 || l % 2) return 0;
+    if (l < 8 || l > 12) return 0;
     if (!a[l]) return 1;
     return a[l] == '.' && strlen(a + l + 1) == 2 && strspn(a + l + 1, "0123456789") == 2;
 }

@@ -11,6 +11,9 @@
  *               /opt/XSoft/SDS/scsx/bin/srv  SPARC program with a twin
  *   port-root:  /opt/XSoft/bin/pinned        pinned host-native program
  *               .gvx-native/opt/XSoft/bin/prog, .gvx-native/opt/XSoft/SDS/scsx/bin/srv
+ *               /opt/XSoft/port/bin/gvsh     gvsh (LF_GVSH: the real one; else a stand-in)
+ *               /bin -> usr/bin, /sbin/sh, /usr/bin/<command>, /usr/sbin/swap,
+ *               /usr/ucb/echo: links to gvsh, as build.sh makes them
  */
 #ifndef GVX_LAYOUT_FIXTURE_H
 #define GVX_LAYOUT_FIXTURE_H
@@ -62,6 +65,18 @@ static inline const char *lf_native(void)
     return "/bin/sh";
 }
 
+/* the command names the fixture links to gvsh */
+static const char *const lf_cmds[] = {"sh", "ksh", "cat", "ls", "pwd", "awk", "nawk", "echo", "line", "uname", "sed",
+                                      "grep", "date", "cp", "rm", "mkdir", "test", "ps", "cut", "true", "head", "wc", NULL};
+
+static inline void lf_link(struct lfix *f, const char *target, const char *rel)
+{
+    char d[1024];
+    snprintf(d, sizeof d, "%s/releases/r1/port-root/%s", f->home, rel);
+    for (char *s = d + strlen(f->home) + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(d, 0755); *s = '/'; }
+    if (symlink(target, d) < 0) { perror(d); exit(2); }
+}
+
 static inline void lf_init(struct lfix *f, int sds)
 {
     const char *t = getenv("TMPDIR");
@@ -81,6 +96,20 @@ static inline void lf_init(struct lfix *f, int sds)
     lf_copy(lf_native(), lfp(f, "releases/r1/port-root/opt/XSoft/bin/pinned"), 0755);
     lf_copy(lf_native(), lfp(f, "releases/r1/port-root/.gvx-native/opt/XSoft/bin/prog"), 0755);
     lf_copy(lf_native(), lfp(f, "releases/r1/port-root/.gvx-native/opt/XSoft/SDS/scsx/bin/srv"), 0755);
+#ifdef LF_GVSH
+    lf_copy(LF_GVSH, lfp(f, "releases/r1/port-root/opt/XSoft/port/bin/gvsh"), 0755);
+#else
+    lf_copy(lf_native(), lfp(f, "releases/r1/port-root/opt/XSoft/port/bin/gvsh"), 0755);
+#endif
+    lf_link(f, "usr/bin", "bin");
+    lf_link(f, "../opt/XSoft/port/bin/gvsh", "sbin/sh");
+    lf_link(f, "../../opt/XSoft/port/bin/gvsh", "usr/sbin/swap");
+    lf_link(f, "../../opt/XSoft/port/bin/gvsh", "usr/ucb/echo");
+    for (int i = 0; lf_cmds[i]; i++) {
+        char rel[64];
+        snprintf(rel, sizeof rel, "usr/bin/%s", lf_cmds[i]);
+        lf_link(f, "../../opt/XSoft/port/bin/gvsh", rel);
+    }
     fx_write(lfp(f, "releases/r1/attrs"),
              "/opt/XSoft/bin/prog 0 2 0755 program - .gvx-native/opt/XSoft/bin/prog\n"
              "/opt/XSoft/bin/notwin 0 2 0755 program - -\n"

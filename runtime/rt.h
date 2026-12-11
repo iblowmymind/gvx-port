@@ -116,7 +116,6 @@ void rt_nofile_lift(int on);   /* runtime-internal descriptors: outside the gues
 
 /* the file system: rt_fs.h; accounts and the exec of guest programs */
 const char *rt_accounts(int group);   /* synthesized /etc/passwd (0), /etc/group (1) */
-int rt_rewrite_cmd(const char *in, char *out, size_t n);
 int rt_priv_ok(int r);
 int rt_host_exec(const char *path, char **argv, char **envp);
 int rt_seteuid(uint32_t u);

@@ -13,7 +13,7 @@
  *   GVX_SESSION  "<release id>:<sds|nosds>[/<casefold on|off>]:<host home directory>"
  *                followed by "\n<host directory>" for each further host passthrough
  *                (config/gvx-port.toml's [vfs]; set by gvxctl)
- * The same layout gives every program of the session (the runtime, the shell bridge,
+ * The same layout gives every program of the session (the runtime, gvsh,
  * gvxctl) the same view of the file system.
  */
 #ifndef GVX_LAYOUT_H

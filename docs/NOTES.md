@@ -280,7 +280,7 @@ An install is owned by an ordinary user, in any directory, with nothing created 
     <home>/releases/<id>/   one immutable release: root/ (the pristine XIST result),
                             variants/sds/ (what SDS adds), port-root/ (the port's own files,
                             .gvx-native/ the translated twins of the SPARC programs),
-                            port-services/ (gvxctl, xnskernel, x8proxy, the bridge, tools),
+                            port-services/ (gvxctl, xnskernel, x8proxy, tools),
                             native-cache/, the two indexes vfs-sds.idx / vfs-nosds.idx,
                             manifest.json
     <home>/releases/current the release that runs
@@ -296,9 +296,11 @@ An install is owned by an ordinary user, in any directory, with nothing created 
   release itself is never written.  Files gvxctl generates per session (passwd, group,
   printers, the startup switches) live in run/gen and shadow the release.
 - **Programs** (`vfs/exec.c`): an exec of a SPARC program runs its native twin (or a
-  translation cached in native-cache/); a script or a host program runs on the host with the
-  shell bridge (`bridge/gvxbridge.so`, LD_PRELOAD) that maps the Solaris paths of the view
-  for it.  Commands in /bin, /usr/bin ... that the view does not have are the host's.
+  translation cached in native-cache/); a script runs under its interpreter, which is itself
+  a program of the view (`#!/bin/sh`: gvsh); a host-native program of the view (gvsh, the
+  pinned ones) runs as it is.  A path the view does not have is not found: no host program
+  stands in (the guest has no C shell; Xerox's three C shell scripts that can run have
+  Bourne shell versions in overlay/port-root).
 - **Credentials** (`GVX_FAKEROOT`): gvx.initiator insists on euid 0 and switches to xwssysu.
   The runtime keeps virtual Solaris uids/gids (start as a setuid-root program would,
   setuid/seteuid with Solaris rules, passed on in `GVX_VCRED`); chown/setgroups refused by
@@ -398,16 +400,17 @@ the host's files.  `tests/gvsh/check-redirect.sh` fails the build's tests when a
 object still calls one of those C library functions directly.  dash's `cd` is a special
 built-in, as in the Bourne shell: its failure ends a non-interactive shell.  gvsh is in
 port-root as `/opt/XSoft/port/bin/gvsh`; the command paths are symbolic links to it, and it
-runs the command its name (argv[0]) names.  No shell script of the port runs during a
-session; Xerox's own scripts (startgvx, XWSScript, ...) still run under the host shell
-through the bridge.
+runs the command its name (argv[0]) names (the exec dispatch gives it the name of the path
+that was run).  The command lines GlobalView hands to `system()` and `popen()` run under it
+untouched (`lp`, `lpstat` and `cancel` are its commands).  No shell script of the port runs
+during a session, and no program of the host (tests/session/no-port-scripts.sh).
 
 Environment variables: `tests/check-env.sh` (part of `make test`) lists every `GVX_` name
 the sources use, in groups, and fails on an unlisted one.  Set by the user: `GVX_HOME`,
 `GVX_TRACE`, `GVX_CACHE_STRICT`.  Set by gvxctl for the session's programs: `GVX_SESSION`,
 `GVX_CWD`, `GVX_VCRED`, `GVX_FAKEROOT`, `GVX_LOG`, `GVX_XNSK_SOCKET`, `GVX_VPS`,
 `GVX_HOST_DISPLAY`, `GVX_PRINTER_DEV`, `GVX_PRINT_DROP`, `GVX_PRINT_ACTION`, `GVX_PRINTER`,
-`GVX_PAPER`, `GVX_SUPERVISED`, `GVX_BRIDGE`.  Developer switches of the runtime: see
+`GVX_PAPER`, `GVX_SUPERVISED`.  Developer switches of the runtime: see
 "Runtime debugging aids".  The build's (`GVX_CC_LAUNCHER`, `GVX_CFLAGS`, `GVX_RTOBJ`, the mock
 install's `GVX_STANDALONE`, `GVX_XNS_DOMAIN`, `GVX_XNS_ORG`, `GVX_PRINTER_MODEL`) and the
 session tests' (`GVX_TEST_*`, `GVX_ORG_PASSWORD`).  Kept until their feature goes: the
@@ -421,12 +424,9 @@ With a Clearinghouse in the session (Initialize Network done, GlobalView running
 Service, Start Services, Create Volume, Online Volume (which registers the volume as
 `<name>:<domain>:<org>`) and Delete Volume.  Everything lands in `data/sds`: `scsx/bs5800`
 (adm, bin, .StableData, whiteouts of the installer's FS directory) and `XNSfileServers/`.
-Install Service runs Xerox's `FS/install` under the host shell, which needed two bridge
-fixes: `stat`/`statx` of a file give its host file's device and inode, as `fstat` of the
-descriptor does (GNU cp: "replaced while being copied"); and a duplicate (`dup`, `dup2`,
-`dup3`, `fcntl(F_DUPFD*)`) of a guest directory's descriptor is that directory too (GNU rm
--r unlinks relative to a duplicate; without it the release's entries were "No such file"
-and the directory "not empty").
+Install Service runs Xerox's `FS/install` under gvsh (`cp -r`, `rm -r`, which walk directories
+with descriptors: vfs/redirect.c keeps the guest path of every descriptor it opens, its
+duplicates included).
 
 Open: Add File Drawer stops at "Owner's name" with "User, alias, or group name could not be
 validated" for `Admin` and `Admin:Home:Xerox`.  The validation is a PEX exchange of

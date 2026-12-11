@@ -11,41 +11,10 @@
 #include <sys/wait.h>
 #include <stdarg.h>
 
-/* the commands Xerox scripts and programs name that are the host's until gvsh */
-static const struct { const char *path; int interp; int kind; } wellknown[] = {
-    {"/bin/sh", GVX_INTERP_SH, GVX_EXEC_HOSTCMD}, {"/sbin/sh", GVX_INTERP_SH, GVX_EXEC_HOSTCMD},
-    {"/usr/bin/sh", GVX_INTERP_SH, GVX_EXEC_HOSTCMD}, {"/bin/jsh", GVX_INTERP_SH, GVX_EXEC_HOSTCMD},
-    {"/usr/bin/jsh", GVX_INTERP_SH, GVX_EXEC_HOSTCMD}, {"/usr/xpg4/bin/sh", GVX_INTERP_SH, GVX_EXEC_HOSTCMD},
-    {"/bin/csh", GVX_INTERP_CSH, GVX_EXEC_HOSTCMD}, {"/usr/bin/csh", GVX_INTERP_CSH, GVX_EXEC_HOSTCMD},
-    {"/bin/ksh", GVX_INTERP_KSH, GVX_EXEC_HOSTCMD}, {"/usr/bin/ksh", GVX_INTERP_KSH, GVX_EXEC_HOSTCMD},
-    {"/bin/awk", GVX_INTERP_AWK, GVX_EXEC_HOSTCMD}, {"/usr/bin/awk", GVX_INTERP_AWK, GVX_EXEC_HOSTCMD},
-    {"/bin/nawk", GVX_INTERP_AWK, GVX_EXEC_HOSTCMD}, {"/usr/bin/nawk", GVX_INTERP_AWK, GVX_EXEC_HOSTCMD},
-    {"/bin/oawk", GVX_INTERP_AWK, GVX_EXEC_HOSTCMD}, {"/usr/bin/oawk", GVX_INTERP_AWK, GVX_EXEC_HOSTCMD},
-    {"/usr/xpg4/bin/awk", GVX_INTERP_AWK, GVX_EXEC_HOSTCMD},
-    {"/bin/pwd", GVX_INTERP_NONE, GVX_EXEC_PWD}, {"/usr/bin/pwd", GVX_INTERP_NONE, GVX_EXEC_PWD},
-};
-/* directories whose commands fall back to the host's of the same name */
-static const char *const cmddirs[] = {"/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/", "/usr/ucb/", "/usr/xpg4/bin/", NULL};
-
 static int is_exec(const char *p)
 {
     struct stat st;
     return stat(p, &st) == 0 && S_ISREG(st.st_mode) && access(p, X_OK) == 0;
-}
-
-const char *gvx_exec_host_interp(int interp)
-{
-    switch (interp) {
-    case GVX_INTERP_SH: case GVX_INTERP_KSH:
-        if (interp == GVX_INTERP_KSH && is_exec("/bin/ksh")) return "/bin/ksh";
-        /* dash where there is one: closest to the Solaris Bourne shell */
-        return is_exec("/bin/dash") ? "/bin/dash" : "/bin/sh";
-    case GVX_INTERP_CSH:
-        return is_exec("/bin/csh") ? "/bin/csh" : "/usr/bin/csh";
-    case GVX_INTERP_AWK:
-        return is_exec("/usr/bin/awk") ? "/usr/bin/awk" : "/bin/awk";
-    }
-    return NULL;
 }
 
 int gvx_exec_magic(const unsigned char *h, size_t n)
@@ -77,27 +46,6 @@ int gvx_exec_magic(const unsigned char *h, size_t n)
     if (n >= 2 && h[0] == '#' && h[1] == '!') return 'x';
     for (size_t i = 0; i < n; i++) if (!h[i]) return 'e';
     return 't';
-}
-
-static int wk_lookup(const char *p, int *interp)
-{
-    for (unsigned i = 0; i < sizeof wellknown / sizeof *wellknown; i++)
-        if (!strcmp(p, wellknown[i].path)) { *interp = wellknown[i].interp; return wellknown[i].kind; }
-    return 0;
-}
-
-/* the host's command for a Solaris command path (/usr/ucb/X and /bin/X may be /usr/bin/X) */
-static int host_cmd(const char *g, char *out, size_t n)
-{
-    if (is_exec(g)) { snprintf(out, n, "%s", g); return 0; }
-    const char *b = strrchr(g, '/');
-    static const char *const dirs[] = {"/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/", NULL};
-    for (int i = 0; b && dirs[i]; i++) {
-        snprintf(out, n, "%s%s", dirs[i], b + 1);
-        if (is_exec(out)) return 0;
-    }
-    errno = ENOENT;
-    return -1;
 }
 
 static int twin_of(const struct gvx_layout *L, struct vfs_idx *ix, const struct vfs_ientry *e, char *out, size_t n)
@@ -151,10 +99,26 @@ static int sparc(struct vfs *v, const struct gvx_layout *L, const struct vfs_res
 
 static int resolve(struct vfs *v, const struct gvx_layout *L, const char *path, struct gvx_exec *x, int depth);
 
-static int script(struct vfs *v, const struct gvx_layout *L, const unsigned char *h, size_t n, struct gvx_exec *x, int depth)
+/* a script: its interpreter is a program of the guest's (gvsh for /bin/sh), the script
+   its argument; ip is the interpreter's path, arg its argument ("" for none) */
+static int interpreter(struct vfs *v, const struct gvx_layout *L, const char *ip, const char *arg, struct gvx_exec *x,
+                       int depth)
 {
     x->kind = GVX_EXEC_SCRIPT;
-    x->bridge = 1;
+    snprintf(x->interp, sizeof x->interp, "%s", ip);
+    snprintf(x->interp_arg, sizeof x->interp_arg, "%s", arg);
+    if (depth > 0) { errno = ELOOP; return -1; }
+    struct gvx_exec *ix = malloc(sizeof *ix);
+    if (!ix) { errno = ENOMEM; return -1; }
+    int rc = resolve(v, L, ip, ix, depth + 1);
+    if (rc == 0 && ix->kind != GVX_EXEC_FILE) { errno = ENOEXEC; rc = -1; }
+    if (rc == 0) snprintf(x->path, sizeof x->path, "%s", ix->path);
+    free(ix);
+    return rc;
+}
+
+static int script(struct vfs *v, const struct gvx_layout *L, const unsigned char *h, size_t n, struct gvx_exec *x, int depth)
+{
     char line[512];
     size_t l = 0;
     for (size_t i = 2; i < n && h[i] != '\n' && l < sizeof line - 1; i++) line[l++] = (char)h[i];
@@ -167,43 +131,13 @@ static int script(struct vfs *v, const struct gvx_layout *L, const unsigned char
     while (*p == ' ' || *p == '\t') p++;
     char *e = p + strlen(p);
     while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) *--e = 0;
-    snprintf(x->interp_arg, sizeof x->interp_arg, "%s", p);
     if (!*ip) { errno = ENOEXEC; return -1; }
-    int interp = GVX_INTERP_NONE, k = wk_lookup(ip, &interp);
-    if (k == GVX_EXEC_HOSTCMD) {
-        x->interp = interp;
-        snprintf(x->path, sizeof x->path, "%s", gvx_exec_host_interp(interp));
-        return 0;
-    }
-    /* another interpreter: a program of the guest's */
-    if (depth > 0) { errno = ELOOP; return -1; }
-    struct gvx_exec *ix = malloc(sizeof *ix);
-    int rc = resolve(v, L, ip, ix, depth + 1);
-    if (rc == 0 && ix->kind != GVX_EXEC_FILE) { errno = ENOEXEC; rc = -1; }
-    if (rc == 0) {
-        snprintf(x->path, sizeof x->path, "%s", ix->path);
-        x->interp = GVX_INTERP_NONE;
-        x->bridge = 0;
-    }
-    free(ix);
-    return rc;
+    return interpreter(v, L, ip, p, x, depth);
 }
 
 static int resolve(struct vfs *v, const struct gvx_layout *L, const char *path, struct gvx_exec *x, int depth)
 {
     memset(x, 0, sizeof *x);
-    char norm[VFS_PATH_MAX];
-    if (path[0] == '/' && vfs_normalize(path, norm, sizeof norm) == 0) {
-        int interp = 0, k = wk_lookup(norm, &interp);
-        if (k) {
-            x->kind = k;
-            x->interp = interp;
-            x->bridge = k == GVX_EXEC_HOSTCMD;
-            snprintf(x->guest, sizeof x->guest, "%s", norm);
-            if (interp) snprintf(x->path, sizeof x->path, "%s", gvx_exec_host_interp(interp));
-            return 0;
-        }
-    }
     struct vfs_res *r = calloc(1, sizeof *r);
     int rc = -1;
     if (!v) {
@@ -224,18 +158,7 @@ static int resolve(struct vfs *v, const struct gvx_layout *L, const char *path, 
         r->exists = 0;
     }
     snprintf(x->guest, sizeof x->guest, "%s", r->guest);
-    if (!r->exists) {
-        for (int i = 0; v && cmddirs[i]; i++) {
-            if (strncmp(r->guest, cmddirs[i], strlen(cmddirs[i]))) continue;
-            if (host_cmd(r->guest, x->path, sizeof x->path) < 0) goto out;
-            x->kind = GVX_EXEC_HOSTCMD;
-            x->bridge = 1;
-            rc = 0;
-            goto out;
-        }
-        errno = ENOENT;
-        goto out;
-    }
+    if (!r->exists) { errno = ENOENT; goto out; }
     struct stat st;
     if (stat(r->host, &st) < 0) goto out;
     if (S_ISDIR(st.st_mode) || !S_ISREG(st.st_mode)) { errno = EACCES; goto out; }
@@ -256,6 +179,11 @@ static int resolve(struct vfs *v, const struct gvx_layout *L, const char *path, 
     case 'n':
         x->kind = GVX_EXEC_FILE;
         snprintf(x->path, sizeof x->path, "%s", r->host);
+        /* gvsh runs the command its name names: the name the program was run by */
+        if (v && !strcmp(r->guest, GVX_GVSH)) {
+            const char *b = strrchr(path, '/');
+            snprintf(x->applet, sizeof x->applet, "%s", b ? b + 1 : path);
+        }
         rc = 0;
         break;
     case 's':
@@ -265,11 +193,8 @@ static int resolve(struct vfs *v, const struct gvx_layout *L, const char *path, 
         rc = script(v, L, h, (size_t)n, x, depth);
         break;
     case 't':
-        x->kind = GVX_EXEC_SCRIPT;
-        x->bridge = 1;
-        x->interp = GVX_INTERP_SH;
-        snprintf(x->path, sizeof x->path, "%s", gvx_exec_host_interp(GVX_INTERP_SH));
-        rc = 0;
+        /* no "#!": the Bourne shell's */
+        rc = interpreter(v, L, "/bin/sh", "", x, depth);
         break;
     default:
         errno = ENOEXEC;
@@ -285,9 +210,11 @@ int gvx_exec_resolve(struct vfs *v, const struct gvx_layout *L, const char *path
     return resolve(v, L, path, x, 0);
 }
 
-/* "sh -c CMD": a failing special built-in such as cd ends a non-interactive Solaris
-   Bourne shell; dash goes on */
-static char sh_wrap[] = "cd() { command cd \"$@\" || exit 1; }; __gvx_c=$1; shift; eval \"$__gvx_c\"";
+static const char *base(const char *p)
+{
+    const char *b = strrchr(p, '/');
+    return b ? b + 1 : p;
+}
 
 int gvx_exec_argv(const struct gvx_exec *x, char *const argv[], char **out, int max)
 {
@@ -296,22 +223,20 @@ int gvx_exec_argv(const struct gvx_exec *x, char *const argv[], char **out, int 
 #define PUT(s) do { if (n >= max - 1) { errno = E2BIG; return -1; } out[n++] = (char *)(s); } while (0)
     switch (x->kind) {
     case GVX_EXEC_SCRIPT:
-        PUT(x->interp ? x->path : (argc ? argv[0] : x->path));
+        PUT(x->interp);
         if (x->interp_arg[0]) PUT(x->interp_arg);
         PUT(x->guest);
         for (int i = 1; i < argc; i++) PUT(argv[i]);
         break;
-    case GVX_EXEC_HOSTCMD:
-        PUT(argc ? argv[0] : x->path);
-        if (x->interp == GVX_INTERP_SH && argc == 3 && !strcmp(argv[1], "-c")) {
-            PUT("-c"); PUT(sh_wrap); PUT("sh"); PUT(argv[2]);
-            break;
-        }
-        for (int i = 1; i < argc; i++) PUT(argv[i]);
-        break;
     default:
         for (int i = 0; i < argc; i++) PUT(argv[i]);
-        if (!argc) PUT(x->guest);
+        if (!argc) PUT(x->applet[0] ? x->applet : x->guest);
+        /* gvsh: argv[0] names the command ("-sh" a login shell's sh) */
+        else if (x->applet[0] && strcmp(x->applet, "gvsh")) {
+            const char *a0 = base(argv[0]);
+            if (*a0 == '-') a0++;
+            if (strcmp(a0, x->applet)) out[0] = (char *)x->applet;
+        }
     }
 #undef PUT
     out[n] = NULL;
@@ -323,7 +248,7 @@ int gvx_exec_argv(const struct gvx_exec *x, char *const argv[], char **out, int 
    environment of its own (the File Service's 58adm starts VCSR with one) */
 static const char *const session_env[] = {
     "GVX_HOME", "GVX_SESSION", "GVX_FAKEROOT", "GVX_LOG", "GVX_TRACE", "GVX_XNSK_SOCKET", "GVX_TEST_PAGESIZE",
-    "GVX_SHM_ARENA", "GVX_WAKE_PIPE", "GVX_PRINTER_DEV", "GVX_CACHE_STRICT", "GVX_BRIDGE",
+    "GVX_SHM_ARENA", "GVX_WAKE_PIPE", "GVX_PRINTER_DEV", "GVX_CACHE_STRICT",
 };
 #define NSESSION_ENV (sizeof session_env / sizeof *session_env)
 
@@ -392,7 +317,6 @@ static int translate(const struct gvx_layout *L, const struct gvx_exec *x, void 
         int nf = open("/dev/null", O_RDONLY);
         if (nf >= 0) dup2(nf, 0);
         unsetenv("GVX_SESSION");
-        unsetenv("LD_PRELOAD");
         execlp("python3", "python3", "-I", "-B", tool, x->src, out, "--work", work, (char *)NULL);
         _exit(127);
     }
@@ -413,17 +337,10 @@ int gvx_exec_run(struct vfs *v, const struct gvx_layout *L, const char *path, ch
     struct gvx_exec *x = malloc(sizeof *x);
     if (!x) { errno = ENOMEM; return -1; }
     if (gvx_exec_resolve(v, L, path, x) < 0) { int e = errno; free(x); errno = e; return -1; }
-    if (x->kind == GVX_EXEC_PWD) {
-        /* the program would print the working directory and exit */
-        printf("%s\n", vfs_getcwd(v));
-        fflush(NULL);
-        _exit(0);
-    }
     if (x->kind == GVX_EXEC_TRANSLATE && translate(L, x, log) < 0) { int e = errno; free(x); errno = e; return -1; }
-    /* the environment: the caller's, the session's settings, the working directory, and for
-       host programs the shell bridge */
+    /* the environment: the caller's, the session's settings, the working directory */
     static char *env[1024];
-    static char kv[NSESSION_ENV][2048], cwdkv[VFS_PATH_MAX + 16], prekv[VFS_PATH_MAX + 16];
+    static char kv[NSESSION_ENV][2048], cwdkv[VFS_PATH_MAX + 16];
     int n = 0;
     while (envp && envp[n] && n < 980) { env[n] = envp[n]; n++; }
     env[n] = NULL;
@@ -435,25 +352,10 @@ int gvx_exec_run(struct vfs *v, const struct gvx_layout *L, const char *path, ch
     }
     snprintf(cwdkv, sizeof cwdkv, "GVX_CWD=%s", vfs_getcwd(v));
     env_set(env, &n, 1024, "GVX_CWD", cwdkv);
-    char *const *nargv = argv;
     static char *av[1024];
-    if (x->kind == GVX_EXEC_SCRIPT || x->kind == GVX_EXEC_HOSTCMD) {
-        if (gvx_exec_argv(x, argv, av, 1024) < 0) { free(x); errno = E2BIG; return -1; }
-        nargv = av;
-    }
-    if (x->bridge) {
-        char lib[VFS_PATH_MAX];
-        const char *b = getenv("GVX_BRIDGE");
-        if (!b || !*b) b = gvx_layout_path(L, L->release, "port-services/lib/gvxbridge.so", lib, sizeof lib);
-        snprintf(prekv, sizeof prekv, "LD_PRELOAD=%s", b);
-        env_set(env, &n, 1024, "LD_PRELOAD", prekv);
-        /* the host program's own working directory: the guest's, where the host has it */
-        struct vfs_res *res = malloc(sizeof *res);
-        if (res && vfs_resolve(v, ".", 0, res) == 0 && res->host[0] && chdir(res->host) == 0) { }
-        else if (chdir("/") < 0) { /* nothing better */ }
-        free(res);
-    } else
-        env_unset(env, &n, "LD_PRELOAD");
+    if (gvx_exec_argv(x, argv, av, 1024) < 0) { free(x); errno = E2BIG; return -1; }
+    char *const *nargv = av;
+    env_unset(env, &n, "LD_PRELOAD");
     if (log && getenv("GVX_TRACE") && *getenv("GVX_TRACE")) {
         char ab[2048];
         int o = 0;

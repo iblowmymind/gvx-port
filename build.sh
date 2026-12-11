@@ -89,7 +89,7 @@ mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_s
 # everything a distribution is made from: when it changed, the build number goes up
 src_stamp() {
     { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/tools \
-        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/bridge "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
+        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
         -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
 }
 # a compiler cache, if one is installed (GVX_CC_LAUNCHER= turns it off)
@@ -222,7 +222,6 @@ fi
 cp "$BUILD/tools/test.o" "$STAGE/port-services/bin/xist-timestamp"
 make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null
 cp "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxidx" "$BUILD/make/bin/gvsh" "$STAGE/port-services/bin/"
-cp "$BUILD/make/lib/gvxbridge.so" "$STAGE/port-services/lib/"
 [ "$STAGE/port-services/bin/x8proxy" -nt "$REPO/x8proxy/x8proxy.c" ] ||
     $CC -O2 -o "$STAGE/port-services/bin/x8proxy" "$REPO/x8proxy/x8proxy.c" $XF
 # the Solaris static-library members PCR's symbol search needs (tools/mksunlib.py)
@@ -332,7 +331,7 @@ else
     # the native twins
     mkdir -p "$REL/port-root/.gvx-native"
     (cd "$STAGE/native" && tar cf - .) | (cd "$REL/port-root/.gvx-native" && tar xpf -)
-    # port-services: gvxctl, the bridge, xnskernel, x8proxy, the virtual printer and LP
+    # port-services: gvxctl, xnskernel, x8proxy, the virtual printer and LP
     # tools, and the translator with the runtime for what is translated at run time
     (cd "$STAGE" && tar cf - port-services native-cache) | (cd "$REL" && tar xpf -)
     PS=$REL/port-services
@@ -341,14 +340,23 @@ else
         "$REPO/tools/hostcc.py" "$PS/tools/"
     cp -R "$REPO/translator" "$REPO/runtime" "$REPO/vfs" "$PS/"
     find "$PS" -name __pycache__ -type d -prune -exec rm -rf {} +
-    # gvsh, and the Solaris commands it answers under their guest names (symbolic links)
-    mkdir -p "$REL/port-root/opt/XSoft/port/bin"
-    mv "$PS/bin/gvsh" "$REL/port-root/opt/XSoft/port/bin/gvsh"
-    for c in usr/sbin/swap usr/sbin/psrinfo usr/sbin/autopush usr/bin/lp usr/bin/lpstat usr/bin/cancel \
-             opt/XSoft/port/bin/ipcs; do
-        mkdir -p "$REL/port-root/$(dirname "$c")"
-        ln -sf "$(echo "$(dirname "$c")" | sed 's|[^/]*|..|g')/opt/XSoft/port/bin/gvsh" "$REL/port-root/$c"
+    # gvsh, and the commands it answers under their guest names (symbolic links): /usr/bin
+    # (and /bin, which is a link to it, as on Solaris), the system commands of /usr/sbin,
+    # the BSD ones of /usr/ucb, /sbin/sh
+    PRB=$REL/port-root
+    mkdir -p "$PRB/opt/XSoft/port/bin" "$PRB/usr/bin" "$PRB/usr/sbin" "$PRB/usr/ucb" "$PRB/sbin"
+    mv "$PS/bin/gvsh" "$PRB/opt/XSoft/port/bin/gvsh"
+    for c in $("$PRB/opt/XSoft/port/bin/gvsh" --list); do
+        case $c in \[) continue ;; esac
+        [ -e "$PRB/usr/bin/$c" ] || ln -s "../../opt/XSoft/port/bin/gvsh" "$PRB/usr/bin/$c"
     done
+    for c in swap psrinfo autopush ifconfig mount umount ipcs; do
+        ln -sf "../../opt/XSoft/port/bin/gvsh" "$PRB/usr/sbin/$c"
+    done
+    for c in echo whoami ps; do ln -sf "../../opt/XSoft/port/bin/gvsh" "$PRB/usr/ucb/$c"; done
+    ln -sf "../opt/XSoft/port/bin/gvsh" "$PRB/sbin/sh"
+    ln -sfn usr/bin "$PRB/bin"
+    ln -sf "../bin/gvsh" "$PRB/opt/XSoft/port/bin/ipcs"
     # what the guest sees (owners, modes with the setuid bits, classes, the twins) is in the
     # attributes and the indexes; the files on disk belong to whoever installs them
     for v in nosds sds; do
