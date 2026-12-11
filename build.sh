@@ -378,6 +378,7 @@ else
     cp "$DIST/release.info" "$REL/release.info"
     # the sha256 of every file of the release, which "gvxctl release add" checks
     "$PS/bin/gvxidx" sums "$REL" "$REL/release.sha256"
+    touch -r "$REL/release.info" "$REL/release.sha256"   # (nothing of a release is newer than release.info)
 fi
 
 # ------------------------------------------------------------------ install
