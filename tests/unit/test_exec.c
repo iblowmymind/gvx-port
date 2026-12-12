@@ -103,9 +103,13 @@ TEST(layout_mounts)
     REQUIRE(fx_put(v, "/opt/XSoft/License/license.dat", "lic", O_TRUNC) == 0);
     snprintf(want, sizeof want, "%s/data/license.dat", F.home);
     CHECK(stat(want, &st) == 0);
-    /* host passthrough */
-    REQUIRE(vfs_resolve(v, "/proc/self", VFS_NOFOLLOW, &r) == 0);
-    CHECK_EQ(r.kind, VFS_HOST);
+    /* host passthrough: /proc is the host's, where the host has one (Linux; not macOS) */
+    if (access("/proc/self", F_OK) == 0) {
+        REQUIRE(vfs_resolve(v, "/proc/self", VFS_NOFOLLOW, &r) == 0);
+        CHECK_EQ(r.kind, VFS_HOST);
+    } else {
+        CHECK(vfs_resolve(v, "/proc/self", VFS_NOFOLLOW, &r) < 0);
+    }
     /* the X servers' sockets are the host's (x8proxy's, the user's display) */
     REQUIRE(vfs_resolve(v, "/tmp/.X11-unix/X20", VFS_NOFOLLOW, &r) == 0);
     CHECK_EQ(r.kind, VFS_HOST);

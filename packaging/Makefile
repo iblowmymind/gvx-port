@@ -165,7 +165,8 @@ TEST_TMP := $(abspath $(OUT))/tmp
 
 test: $(TESTS) $(OUT)/tests/vfs-fuzz $(GVSH)
 	@rm -rf $(TEST_TMP); mkdir -p $(TEST_TMP)
-	@set -e; export TMPDIR=$(TEST_TMP); for t in $(TESTS); do echo "== $$t"; $$t; done; \
+	@export TMPDIR=$(TEST_TMP); bad=; for t in $(TESTS); do echo "== $$t"; $$t || bad="$$bad $$t"; done; \
+	[ -z "$$bad" ] || { echo "== FAILED:$$bad"; exit 1; }; set -e; \
 	echo "== environment variables"; sh tests/check-env.sh; \
 	echo "== repository checks"; sh tests/check-repo.sh; \
 	echo "== gvsh: vendored sources"; sh tests/gvsh/check-vendor.sh gvsh/vendor/dash gvsh/vendor/toybox; \
