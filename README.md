@@ -188,6 +188,11 @@ See [docs/NOTES.md](docs/NOTES.md) for engineering notes about the translator
 install layout (read-only releases seen through `libgvxvfs`, `gvxctl`, virtual
 credentials), releases, upgrades and backups, the tests and the macOS port.
 
+## Changelog
+
+- **v0.1.0 (12/12/2026)**
+Initial release after the complete rewrite, releases are now immutable
+
 ## License
 
 The port itself and the custom code in this repository is licensed under the MIT license, see [LICENSE](/LICENSE).
