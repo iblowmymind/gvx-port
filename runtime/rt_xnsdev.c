@@ -533,6 +533,29 @@ int rt_xns_ioctl(int fd, uint32_t cmd, uint32_t arg, int32_t *res)
         *res = 1;
         return 1;
     }
+    case 0x530f: {   /* I_PEEK: struct strpeek {strbuf ctlbuf, databuf; long flags}; the first
+                        queued message is copied and stays queued; 1 if there is one, 0 if not */
+        struct xpkt *p = next_msg(fd, 1);
+        if (!p) { *res = errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -(errno ? errno : EIO); return 1; }
+        if (p->h.op == X_ERROR) { int e = p->h.a; unget(fd, p); *res = -(e ? e : EPROTO); return 1; }
+        if ((LD32(arg + 24) & 1) && p->h.a != 2) { unget(fd, p); *res = 0; return 1; }   /* RS_HIPRI only */
+        uint32_t cl = p->h.ctl_len - p->coff, dl = p->h.data_len - p->doff;
+        int has_ctl = p->h.a != 0, has_data = p->h.data_len > 0 || p->h.a == 0;
+        if ((int32_t)LD32(arg) >= 0) {
+            uint32_t max = LD32(arg), n = cl < max ? cl : max;
+            if (n) memcpy(G2H(LD32(arg + 8)), p->ctl + p->coff, n);
+            ST32(arg + 4, has_ctl ? n : (uint32_t)-1);
+        }
+        if ((int32_t)LD32(arg + 12) >= 0) {
+            uint32_t max = LD32(arg + 12), n = dl < max ? dl : max;
+            if (n) memcpy(G2H(LD32(arg + 20)), p->data + p->doff, n);
+            ST32(arg + 16, has_data ? n : (uint32_t)-1);
+        }
+        ST32(arg + 24, p->h.a == 2 ? 1 : 0);
+        unget(fd, p);
+        *res = 1;
+        return 1;
+    }
     default:
         return 0;
     }

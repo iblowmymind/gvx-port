@@ -4,8 +4,6 @@
 # runs gvxctl fileservice without a session, which starts its network services and joins
 # the hub as a client.  Frames go both ways: each xnskernel logs the largest frame it
 # received.  When the first session ends the hub is gone and its port is free.
-# (Not xnstime: every xnskernel answers time requests on its own loopback, so an answer
-# says nothing about the hub.)
 . "$(dirname "$0")/lib.sh"
 need xdotool tmux nc
 [ -n "$GVX_HOME2" ] || fail "GVX_HOME2: a second install (with sds = true) is needed"

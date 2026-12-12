@@ -138,9 +138,12 @@ cache must be (re)filled after newAppls install (now `gvxtranslate modules`).
 - XNS userland complete: native TLI library (runtime/rt_tli.c), I_FDINSERT in xnskernel,
   named stream-head queues (courmux's dispmod inspects its neighbour's mi_idname),
   xnsup at activation (xnsstart + tihelper, domain Home, organization Xerox), init_genesis.
-- The loopback Ethernet carries an XNS time server station (xnskernel/main.c,
-  le_time_server): xnstime and GlobalView's TimeServer expect one on every network.
-  Clock-set requests from xnstime are logged to logs/date.log, never applied.
+- Time: the port runs no time server.  GlobalView's clock is the host's.  At startup the
+  original scripts run `xnstime -sq`, which asks the network for the time: with a time
+  server on the network (the GVDS Time Service of an install with Shared Document
+  Services, which answers from its own clock, or another server's) it gets an answer and
+  runs `date`, which the port never applies; without one it gives up after about 20
+  seconds (at once in standalone mode) and GlobalView starts all the same.
 - Display: GlobalView's raster code assumes Sun's default colormap (white = pixel 0,
   black = 1) and cannot initialise 24-bit screens; x8proxy presents an 8-bit
   screen when the display does not match (see below).  Test display: Xvfb -blackpixel 1 -whitepixel 0.

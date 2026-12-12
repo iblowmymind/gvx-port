@@ -652,64 +652,6 @@ static void le_deliver(struct leep *o, const uint8_t *src, const uint8_t *dst, c
     k_putnext(o->rq, ind);
 }
 
-/* An XNS time server station on the segment (every Xerox network had one; xnstime and
-   GlobalView's TimeServer ask it for the time and the local time parameters at startup).
-   XNS Time Protocol over Packet Exchange (client type 1) on socket 8: request {version 2,
-   type 1}; response {version 2, type 2, time (seconds since 1-Jan-1901 GMT), offset
-   direction (0 west, 1 east), offset hours, offset minutes, start and end of DST (day of
-   year, 0 = none), tolerance type (1 = milliseconds), tolerance}.  The time is the host
-   clock; the zone is the host's.  Returns 1 if the frame was a time request. */
-static const uint8_t timesrv_mac[6] = {0x02, 0x00, 0xaa, 0x7f, 0x01, 0xfe};
-static int le_time_server(struct leep *e, const uint8_t *f, uint32_t n)
-{
-    if (!e || n < 40 || f[5] != 4 /* PEX */ || (f[16] << 8 | f[17]) != 8 /* time socket */) return 0;
-    if ((f[34] << 8 | f[35]) != 1 /* client type: time */ || (f[38] << 8 | f[39]) != 1 /* request */) return 0;
-    uint8_t r[30 + 6 + 26];
-    memset(r, 0, sizeof r);
-    r[0] = r[1] = 0xff;                         /* no checksum */
-    r[2] = sizeof r >> 8; r[3] = sizeof r & 0xff;
-    r[5] = 4;
-    memcpy(r + 6, f + 18, 12);                  /* destination: the requester */
-    memcpy(r + 18, f + 6, 4);                   /* source: this network, */
-    memcpy(r + 22, timesrv_mac, 6);             /* the time server host, */
-    r[28] = 0; r[29] = 8;                       /* the time socket */
-    memcpy(r + 30, f + 30, 6);                  /* PEX id and client type */
-    uint8_t *t = r + 36;
-    time_t now = time(NULL);
-    struct tm lt;
-    localtime_r(&now, &lt);
-    long off = lt.tm_gmtoff;
-    uint32_t xt = (uint32_t)(now + 2177452800u);   /* 1901 epoch */
-    t[1] = 2; t[3] = 2;
-    t[4] = xt >> 24; t[5] = xt >> 16; t[6] = xt >> 8; t[7] = xt;
-    /* daylight saving: first and last day of this year's DST period (0 = none), from the
-       host zone, like the "LinuxLocal" entry gvxctl adds to localTimeParameters */
-    {
-        int start = 0, end = 0, prev = -1, y = lt.tm_year;
-        for (int d = 0; d < 366; d++) {
-            struct tm q = {.tm_year = y, .tm_mon = 0, .tm_mday = 1 + d, .tm_hour = 12, .tm_isdst = -1};
-            time_t tt = mktime(&q);
-            struct tm r;
-            localtime_r(&tt, &r);
-            if (r.tm_year != y) break;
-            if (prev == 0 && r.tm_isdst > 0) start = r.tm_yday;
-            if (prev > 0 && r.tm_isdst <= 0) end = r.tm_yday;
-            if (r.tm_isdst <= 0 && d == 0) off = r.tm_gmtoff;   /* standard offset */
-            prev = r.tm_isdst;
-        }
-        t[14] = start >> 8; t[15] = start & 0xff;
-        t[16] = end >> 8; t[17] = end & 0xff;
-    }
-    t[9] = off >= 0;                            /* 1 = east of Greenwich (standard time) */
-    if (off < 0) off = -off;
-    t[11] = off / 3600; t[13] = off % 3600 / 60;
-    t[19] = 1;                                  /* tolerance in milliseconds */
-    t[25] = 10;
-    if (rt_trace & TR_FILES) rt_log("xnsk: time server: answered time request from socket %02x%02x", f[28], f[29]);
-    le_deliver(e, timesrv_mac, le_mac, r, sizeof r);
-    return 1;
-}
-
 static void le_ok(uint32_t q, uint32_t prim)
 {
     uint32_t mp = le_reply(q, 8, DL_OK_ACK);
@@ -1106,7 +1048,6 @@ static uint32_t le_wput(CPU *C)
             }
             if (rt_trace & TR_FILES && n >= 40 && frame[5] == 4)
                 rt_log("xnsk: PEX broadcast to socket %u, client type %u", frame[16] << 8 | frame[17], frame[34] << 8 | frame[35]);
-            le_time_server(e, frame, n);
         }
         if (e) ether_tx(dst, e->sap, data);   /* the other hosts on the segment */
         for (int i = 1; i < 32; i++) {
