@@ -3,6 +3,7 @@
 #include "harness.h"
 #include "vfs_fixture.h"
 #include "vfs_internal.h"
+#include <sys/time.h>
 #include <dirent.h>
 #include <sys/wait.h>
 
@@ -467,6 +468,45 @@ TEST(stale_shadow)
     teardown();
 }
 
+TEST(stale_shadow_removed_and_recreated)
+{
+    setup();
+    CHECK_EQ(fx_put(V, "/opt/app/bin/prog", "user\n", O_TRUNC), 0);
+    vfs_free(V);
+    fx_write(fxp(&F, "rel/port-root/opt/app/bin/prog"), "native program v2\n");
+    fx_rm(F.idx);
+    fx_release(&F, NULL);
+    V = fx_open(&F, cf);
+    REQUIRE(V);
+    /* the new release's program is removed and made anew: the guest's new file shows,
+       not the release's and not the stale copy's content */
+    CHECK_EQ(vfs_unlink(V, "/opt/app/bin/prog"), 0);
+    struct vfs_stat s;
+    CHECK_EQ(vfs_stat(V, "/opt/app/bin/prog", &s), -1);
+    CHECK_EQ(fx_put(V, "/opt/app/bin/prog", "new\n", O_EXCL), 0);
+    CHECK_STREQ(fx_cat(V, "/opt/app/bin/prog"), "new\n");
+    teardown();
+}
+
+TEST(copy_up_keeps_times)
+{
+    setup();
+    vfs_free(V);
+    struct timeval old[2] = {{1000000000, 0}, {1000000000, 0}};
+    CHECK_EQ(utimes(fxp(&F, "rel/root/opt/app/data/a"), old), 0);
+    fx_rm(F.idx);
+    fx_release(&F, NULL);
+    V = fx_open(&F, cf);
+    REQUIRE(V);
+    struct vfs_stat a, b;
+    CHECK_EQ(vfs_stat(V, "/opt/app/data/a", &a), 0);
+    CHECK_EQ((long)a.mtime, 1000000000L);
+    CHECK_EQ(vfs_chmod(V, "/opt/app/data/a", 0600), 0);
+    CHECK_EQ(vfs_stat(V, "/opt/app/data/a", &b), 0);
+    CHECK_EQ((long)a.mtime, (long)b.mtime);
+    teardown();
+}
+
 TEST(virtual_stat_round_trip)
 {
     setup();
@@ -672,6 +712,8 @@ static void run_all(void)
     RUN(pinned_path);
     RUN(host_and_plain_mounts);
     RUN(stale_shadow);
+    RUN(stale_shadow_removed_and_recreated);
+    RUN(copy_up_keeps_times);
     RUN(virtual_stat_round_trip);
     RUN(meta_round_trip);
     RUN(reserved_name_escaping);
