@@ -65,7 +65,7 @@ done
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { printf 'build.sh: %s\n' "$*" >&2; exit 1; }
 OS=$(uname -s); ARCH=$(uname -m)
-echo "GlobalView for X - native build for $OS $ARCH"
+echo "Starting gvx-port build for $OS $ARCH"
 
 # the working files: the CDs, the Xerox installer's results (pristine), what goes into the
 # release (stage) and the compiler's intermediate files
@@ -127,13 +127,11 @@ else miss="$miss bsdtar"; fi
 if [ -n "$miss" ]; then
     echo "missing:$miss"
     if [ "$OS" = Darwin ]; then
-        echo "Install the Xcode command line tools (xcode-select --install), XQuartz (https://www.xquartz.org)"
-        echo "and Python 3; bsdtar and curl come with macOS."
+        echo "You have to install the Xcode command line tools (xcode-select --install), XQuartz (https://www.xquartz.org) and Python 3"
     else
-        echo "Debian/Ubuntu: sudo apt install clang python3 curl libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev"
-        echo "Fedora:        sudo dnf install clang python3 curl bsdtar xorg-x11-utils xorg-x11-server-utils libX11-devel libXau-devel"
+        echo "You have to install a developer toolchain, curl, Python 3, X11 utilities and fonts"
     fi
-    die "install the missing programs and run build.sh again"
+    die "install the missing programs and run build.sh again."
 fi
 export CC
 # the translator (gvxtranslate) and the port's other programs (make rebuilds what changed)
@@ -144,7 +142,7 @@ XF="$($GVXT flags x11) $($GVXT flags xau)"
 printf '#include <X11/Xlib.h>\n#include <X11/Xauth.h>\nint main(void){return XOpenDisplay(0)==0 && XauFileName()==0;}\n' > "$BUILD/x11test.c"
 if ! $CC -o "$BUILD/x11test" "$BUILD/x11test.c" $XF > "$BUILD/x11test.log" 2>&1; then
     cat "$BUILD/x11test.log" >&2
-    die "cannot build against X11 (Xlib, libXau development files; on macOS install XQuartz)"
+    die "cannot build against X11 (missing Xlib & libXau development files on Linux or XQuartz on macOS)"
 fi
 
 # ------------------------------------------------------------------ the CDs
@@ -155,7 +153,7 @@ fetch() {   # name file -> $MEDIA/file
         echo "fetching $1 CD from $m"
         curl -fL --retry 3 -o "$MEDIA/$2.part" "$m/bits/Xerox/XSoft/GVX/$2" && mv "$MEDIA/$2.part" "$MEDIA/$2" && return
     done
-    die "could not download $2 from bitsavers; download it yourself and pass the ISO with --cd..."
+    die "could not download $2 (Try downloading it yourself and use --cd argument)"
 }
 # the CD images are pinned by their sha256 (packaging/media.sha256); an image file with a
 # pinned name must match it
@@ -164,7 +162,7 @@ verify_media() {
     [ -f "$1" ] || return 0
     want=$(awk -v n="$(basename "$1")" '$2 == n {print $1}' "$REPO/packaging/media.sha256")
     [ -n "$want" ] || return 0
-    [ "$(sha256 "$1")" = "$want" ] || die "$1 does not match its pinned sha256 (packaging/media.sha256)"
+    [ "$(sha256 "$1")" = "$want" ] || die "$1 does not match its checksum!"
 }
 media() {   # var name bitsavers-file dir -> sets var to the extracted CD directory
     eval "src=\${$1}"
@@ -192,8 +190,8 @@ media() {   # var name bitsavers-file dir -> sets var to the extracted CD direct
 say "GlobalView CDs"
 media CD21 "GlobalView 2.1" 600E68551_GVX_Ver_2.1_SDS_Ver_14.0.iso.gz cd21
 media CD233 "GlobalView 2.3.3" GVX_2.3.3_19990422.iso.gz cd233
-[ -d "$CD21/installdir.Solaris" ] || die "$CD21 is not the GlobalView 2.1 CD (no installdir.Solaris)"
-[ -d "$CD233/English/installdir.Solaris" ] || die "$CD233 is not the GlobalView 2.3.3 CD"
+[ -d "$CD21/installdir.Solaris" ] || die "$CD21 is not the GlobalView 2.1 CD!"
+[ -d "$CD233/English/installdir.Solaris" ] || die "$CD233 is not the GlobalView 2.3.3 CD!"
 
 # ------------------------------------------------------------------ pristine
 # The Xerox installer (XIST) re-enacted twice: without and with Shared Document Services.
@@ -204,7 +202,7 @@ media CD233 "GlobalView 2.3.3" GVX_2.3.3_19990422.iso.gz cd233
 SDE=924739200
 PRISTINE=$PREFIX/pristine
 if ! stage_done pristine; then
-    say "Installing GlobalView 2.1 and the 2.3.3 upgrade (XIST), without and with Shared Document Services"
+    say "Creating source distributions"
     mkdir -p "$BUILD/tools"
     $GVXT program "$CD21/installdir.Solaris/XIST/test.o" "$BUILD/tools/test.o" \
         --work "$BUILD/tools/test.o.build" --jobs "$JOBS" || die "translating XIST's test.o failed"
@@ -226,8 +224,8 @@ fi
 # the XNS STREAMS host and its drivers; the port's own programs.
 STAGE=$PREFIX/stage
 if ! port_done; then
-    if stage_done port; then say "The translator or runtime changed: rebuilding the native code (changed files only)"
-    else say "Translating the SPARC programs into native code (this takes a while)"; fi
+    if stage_done port; then say "The translator or runtime changed, rebuilding the native code"
+    else say "Translating GVX GVXPackage and utilities"; fi
     mkdir -p "$STAGE/native" "$STAGE/port-services/bin" "$STAGE/port-services/lib" "$STAGE/native-cache/modules"
     for v in nosds sds; do
         $GVXT port --root "$PRISTINE/$v" --native "$STAGE/native" --build "$BUILD/port" | grep -v '^== ' || true
@@ -246,8 +244,8 @@ cp "$BUILD/make/bin/gvxtranslate" "$BUILD/make/bin/gvxctl" "$BUILD/make/bin/gvxi
 mkdir -p "$STAGE/sunlib"
 python3 "$REPO/mock/mksunlib.py" "$STAGE/sunlib" >/dev/null
 if [ -z "$NOMOD" ] && ! mod_done; then
-    if stage_done modules; then say "The translator changed: translating the application modules again"
-    else say "Translating the application modules (the longest step)"; fi
+    if stage_done modules; then say "The translator changed, translating the code again"
+    else say "Translating GVX application modules (this takes a while)"; fi
     $GVXT modules --cache "$STAGE/native-cache/modules" \
         "$PRISTINE/sds/opt/XSoft/GVX/newAppls" "$STAGE/sunlib" | tail -3
     $GVXT ns "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" --jobs "$JOBS" | grep -v '^   ' || true
@@ -305,7 +303,7 @@ else
         g=${f%.sed}; src=$PRISTINE/sds/$g
         [ -f "$src" ] || die "overlay $g: no such pristine file"
         [ "$(sha256 "$src")" = "$(cat "$REPO/overlay/port-root/$g.orig.sha256")" ] ||
-            die "overlay $g: the pristine file changed (its sha256 is not $g.orig.sha256)"
+            die "overlay $g: pristine file changed (checksum does not match $g.orig.sha256)"
         mkdir -p "$REL/port-root/$(dirname "$g")"
         sed -f "$REPO/overlay/port-root/$f" "$src" > "$REL/port-root/$g"; chmod "$(filemode "$src")" "$REL/port-root/$g"
         ! cmp -s "$src" "$REL/port-root/$g" || die "overlay $g: $f changes nothing"
@@ -320,7 +318,7 @@ else
             [ -f "$src" ] || continue
             n=$((n + 1))
             grep -qx "$(sha256 "$src")" "$REPO/overlay/port-root/$g.orig.sha256" ||
-                die "overlay $g: the pristine file ($v) changed (its sha256 is not in $g.orig.sha256)"
+                die "overlay $g: pristine file ($v) changed (checksum not in $g.orig.sha256)"
             chmod "$(filemode "$src")" "$REL/port-root/$g"
         done
         [ $n -gt 0 ] || die "overlay $g: no such pristine file"
@@ -333,8 +331,8 @@ else
     # print service first starts (rm, cp -p, chmod 4755); that path is pinned to the
     # program's native build, so the copy changes nothing (the VFS's pinned paths)
     lj3=$($GVXT ns "$PRISTINE/sds" --cache "$STAGE/native-cache/exec" \
-        --which 'HP:_Laser:_Jet:_III:_Option') || die "no LaserJet III print manager in newAppls"
-    [ -x "$STAGE/native-cache/exec/$lj3" ] || die "the LaserJet III print manager was not translated"
+        --which 'HP:_Laser:_Jet:_III:_Option') || die "no LaserJet III print manager in newAppls, this should not happen..."
+    [ -x "$STAGE/native-cache/exec/$lj3" ] || die "the LaserJet III print manager was not translated, this should not happen..."
     mkdir -p "$REL/port-root/opt/XSoft/GVX/bin"
     cp "$STAGE/native-cache/exec/$lj3" "$REL/port-root/opt/XSoft/GVX/bin/HPLJ3PrintManager"
     PINNED='/opt/XSoft/GVX/bin/HPLJ3PrintManager 0 0 4755 program pinned -'

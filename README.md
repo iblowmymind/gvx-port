@@ -8,15 +8,9 @@ it. A small runtime then provides the Solaris system calls, signals, STREAMS and
 
 ## Requirements
 
-* **Linux**: On Debian/Ubuntu:
-  `sudo apt install clang python3 curl libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev`
-* **macOS**: Xcode command line tools (`xcode-select --install`), Python 3 and
-  [XQuartz](https://www.xquartz.org).
-* A prebuilt release needs only the X utilities (`x11-utils`, `x11-xserver-utils` and the
-  75/100 dpi fonts on Linux; XQuartz on macOS).  Python 3 is needed to build only (the mock
-  install and the CD handling in `mock/`); an installed release has no Python and no shell
-  scripts of its own.
-* A GlobalView for X license.dat file, without it it will run in a 6-day grace period. After the grace period programs will no longer start.
+* **Linux**: On Debian/Ubuntu: `sudo apt install clang python3 curl libarchive-tools x11-utils x11-xserver-utils xfonts-75dpi xfonts-100dpi libx11-dev libxau-dev`
+* **macOS**: Xcode command line tools (`xcode-select --install`) and [XQuartz](https://www.xquartz.org)
+* A GlobalView for X license.dat file (without it GVX will run in a 6-day grace period)
 
 ## Installation
 
@@ -32,45 +26,26 @@ cd gvx-port-<version>-<platform>
 ./install.sh
 ```
 
-`install.sh` runs the release's own `gvxctl release add`: it checks every file of the
-release, installs it in `~/GlobalView` (or `--prefix DIR`), asks whether to install the
-Shared Document Services, whether this is a standalone or networked installation, and for a
-license file, and offers to put `~/GlobalView/bin` (with `startgvx` and `gvxctl`) on your
-PATH.  The answers can be given instead: `--sds yes|no`, `--standalone yes|no`,
-`--license FILE` or `--no-license`, `--path yes|no`, `--yes` for the defaults.  The package
-itself can also be given to an installed gvxctl: `gvxctl release add gvx-port-<version>-<platform>.tar.gz`.
-
 ### Building from source
-
-You need the GlobalView CD-ROMs (the build downloads the 2.1 and 2.3.3 images
-from Bitsavers if you do not have them) and a license file.
 
 ```sh
 git clone https://github.com/iblowmymind/gvx-port && cd gvx-port
 ./build.sh
 ```
 
-`build.sh` makes the same thing a prebuilt release holds, in `build/`:
+`build.sh` will:
 
-1. fetches and extracts the CDs,
-2. installs 2.1 + the 2.3.3 upgrade,
-3. translates GVX into native code (this takes a while: about an hour on a 4-core machine),
-4. runs `build/install.sh`, which asks the questions above (`--no-install` stops before
-   this; the `install.sh` options can be given to `build.sh`).
+1. fetch and extract the CDs,
+2. install 2.1 + the 2.3.3 upgrade in a mock filesystem,
+3. translate GVX into native code (this takes a while, about an hour on a 4-core machine),
+4. run `build/install.sh`
 
-Running it again rebuilds only what changed in the sources.  The version is in the
-`VERSION` file; a build from a git checkout with uncommitted changes is version
-`X.Y.Z+dirty`.
+## Updating
 
-## Updating, releases and backups
-
-An install keeps its releases side by side in `~/GlobalView/releases`, read-only, and your
-settings and data apart from them (`config/`, `data/`).  Updating adds the new release and
-switches to it; nothing of yours is changed, and switching back works the same way.  The
-session has to be stopped.
+Installations are immutable and can work side-by-side, and you can switch between them any time.
 
 ```sh
-./install.sh                          # in the newer package: release add + release use
+./install.sh                          # release add + release use
 gvxctl release add PACKAGE.tar.gz     # or add a release (a package or build/) ...
 gvxctl release use ID                 # ... and switch to it
 gvxctl release list                   # the installed releases; * is the current one
@@ -81,9 +56,6 @@ gvxctl backup restore NAME            # the present config/ and data/ go to back
 gvxctl doctor                         # check the install and the current release
 gvxctl license FILE                   # install a license file
 ```
-
-From source: `git pull` and `./build.sh`.  Installs made before the release layout
-(`~/GlobalView/root`) are not converted: install afresh.
 
 ## Usage
 
@@ -126,11 +98,15 @@ Startup switches are single letters given together without a dash, for example `
 
 Log on with a local workstation account, open the Network Initialization Utility from the desktop menu and initialize the first Clearinghouse.  This takes about 20 minutes; when the sheet turns read-only, quit and start GlobalView again.
 
-### Networking
+### Configuration
 
-`xnskernel` connects GlobalView's XNS stack to one of two networks, chosen in `config/gvx-port.toml` under your GlobalView installation directory (`~/GlobalView` by default). The installer writes this file with the defaults and comments and an upgrade keeps yours; `gvxctl config check` tests a change and `gvxctl config show` prints every setting in effect:
+The `config/gvx-port.toml` file under your GlobalView installation directory (`~/GlobalView` by default) holds the settings: `[session]` (SDS, default boot switches, keyboard, time zone), `[display]` (display, x8proxy, window size), `[printing]` (what happens to a printed page), `[vfs]` (host directories GlobalView may see besides your home directory) and `[debug]`, plus networking configuration.
 
-- `nethub` (the default): a virtual Ethernet over TCP with the protocol of the [Dodo](https://github.com/devhawala/dodo) project's NetHub (each frame is a 2-byte big-endian length and the frame; the hub sends it to every other client).  The port bundles a hub: `startgvx` starts it on `127.0.0.1:3333`, or joins as a client when another install's hub already has the port, so the installs on one computer share a network.  `server = "off"` makes an install a client only, for example of a hub on another computer.
+#### Networking
+
+`xnskernel` connects GlobalView's XNS stack to one of two networks, chosen in `config/gvx-port.toml`:
+
+- `nethub` (the default): a virtual Ethernet over TCP with the protocol of the [Dodo](https://github.com/devhawala/dodo) project's NetHub.  The port bundles a hub or joins as a client when another install's hub already has the port.  `server = "off"` makes an install a client only, for example of a hub on another computer.
 - `pcap`: raw Ethernet on a host interface through libpcap (Npcap is the same interface). XNS frames (Ethernet type 0x0600) are captured from and sent on the interface, so GlobalView talks to real XNS machines and to other GVX instances on the same Ethernet.
 
 ```toml
@@ -154,8 +130,6 @@ max_frame = 1024            # longer frames are not sent; 1514 for hubs that for
 
 The `pcap` backend needs read/write access to `/dev/bpf*` on macOS (for example Wireshark's ChmodBPF) or `CAP_NET_RAW` or root and libpcap installed on Linux. The interface is opened promiscuous so pcap might not work on Wi-Fi. If the backend cannot start, `startgvx` stops with the error. `standalone = true` under `[session]` runs without XNS networking.
 
-The same file holds the other settings: `[session]` (SDS, default boot switches, keyboard, time zone), `[display]` (display, x8proxy, window size), `[printing]` (what happens to a printed page), `[vfs]` (host directories GlobalView may see besides your home directory) and `[debug]`.
-
 ### Printing
 
 You may either use the Local Printer (emulated LJ3, uses Interpress fonts, makes a PDF) or a UNIX Printer (uses PostScript fonts, worse quality; GlobalView_PDF makes a PDF with Ghostscript, a host printer named in `[printing] printer` gets the PostScript).
@@ -170,7 +144,7 @@ To set it up:
 5. Open it and navigate to "InterpressPrinterFonts".
 6. From the root of the folder and all the subfolders, copy all the files (except the YMTRANS.TBL's) into the FNT dir.
 7. Click "Save Directory" and wait for "Font processing completed." on the Printing System Administration window.
-8. You may now print documents to the emulated LJ3.  Each job becomes a PDF in `data/port-services/print-jobs` under the installation directory; `[printing] action` says what happens next: `open` (the Linux default: your PDF viewer), `dialog` (the macOS default: the system print dialog), `save` (moved to your Desktop) or `lp` (printed with the host's `lp`).  You may also customize the paper size from Printer Media tab of Printing System Administration.
+8. You may now print documents to the emulated LJ3.  You may also customize the paper size from Printer Media tab of Printing System Administration.
 
 ### Keyboard
 
