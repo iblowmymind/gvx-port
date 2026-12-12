@@ -30,7 +30,9 @@
 #   --cd233 ISO|DIR       GlobalView 2.3.3 CD
 #   --no-modules          do not translate the application modules ahead of time (each is
 #                         translated the first time GlobalView loads it)
-#   --version V           the version of this build (default: the VERSION file)
+#   --version V           the version of this build (default: the VERSION file, with
+#                         "+dirty" when the git checkout has uncommitted changes)
+#   --print-version       print the version this build would have, and stop
 #   --jobs N              parallel compile jobs
 #   --force               redo every stage
 #   --prefix DIR, --license FILE, --no-license, --sds yes|no, --standalone yes|no,
@@ -38,7 +40,7 @@
 #                         passed on to install.sh (see packaging/install.sh --help)
 set -e
 REPO=$(cd "$(dirname "$0")" && pwd)
-CD21=; CD233=; FORCE=; JOBS=; NOMOD=; NOINSTALL=; VERSION=; YES=
+CD21=; CD233=; FORCE=; JOBS=; NOMOD=; NOINSTALL=; PRINTVERSION=; VERSION=; YES=
 IARGS=   # install.sh's options (paths with spaces are not supported here)
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -51,6 +53,7 @@ while [ $# -gt 0 ]; do
     --no-modules) NOMOD=1 ;;
     --no-install) NOINSTALL=1 ;;
     --version) VERSION=$2; shift ;;
+    --print-version) PRINTVERSION=1 ;;
     --jobs) JOBS=$2; shift ;;
     --force) FORCE=1 ;;
     -h|--help) sed -n '2,/^set -e/p' "$0" | sed 's/^# \{0,1\}//; /^set -e/d'; exit 0 ;;
@@ -71,8 +74,22 @@ PREFIX=$DIST/.work
 MEDIA=$PREFIX/media; BUILD=$PREFIX/build
 mkdir -p "$MEDIA" "$BUILD"
 LICENSE=$BUILD/no-license.dat; : > "$LICENSE"   # (a license is never part of a build)
-[ -n "$VERSION" ] || VERSION=$(cat "$REPO/VERSION")
+# what a distribution is made from, relative to the repository
+SRC="translator runtime vfs xnskernel x8proxy mock gvxctl gvsh nethub printd overlay packaging docs build.sh README.md"
+if [ -z "$VERSION" ]; then
+    VERSION=$(cat "$REPO/VERSION")
+    # A build of sources that are not what is committed says so.  Dirty: a tracked file
+    # changed, or there is an untracked file in a directory that sources are taken from.
+    # Not dirty: ignored files (build/, media), untracked files elsewhere, a tree without
+    # git, and a tree that is merely inside somebody else's repository.
+    if [ "$(cd "$REPO" && git rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$REPO" && pwd -P)" ] &&
+       [ -n "$(cd "$REPO" && { git status --porcelain --untracked-files=no
+                               git ls-files --others --exclude-standard -- $SRC; } 2>/dev/null)" ]; then
+        VERSION=$VERSION+dirty
+    fi
+fi
 VERSION=${VERSION#v}
+[ -z "$PRINTVERSION" ] || { echo "$VERSION"; exit 0; }
 [ -n "$JOBS" ] || JOBS=$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 2)
 stage_done() { [ -z "$FORCE" ] && [ -f "$PREFIX/.done-$1" ]; }
 mark() { touch "$PREFIX/.done-$1"; }
@@ -85,11 +102,10 @@ port_done() { stage_done port && [ "$(cat "$PREFIX/.done-port")" = "$(port_stamp
 # the application modules are translated again when the translator changed
 mod_stamp() { cat "$REPO"/translator/*.[ch] "$REPO"/runtime/cpu.h | cksum | cut -d' ' -f1; }
 mod_done() { stage_done modules && [ "$(cat "$PREFIX/.done-modules")" = "$(mod_stamp)" ]; }
-# everything a distribution is made from: when it changed, the build number goes up
+# everything a distribution is made from: when it changed, the distribution is put together again
 src_stamp() {
-    { echo "$VERSION ${NOMOD:-mod}"; find "$REPO"/translator "$REPO"/runtime "$REPO"/vfs "$REPO"/xnskernel "$REPO"/x8proxy "$REPO"/mock \
-        "$REPO"/gvxctl "$REPO"/gvsh "$REPO"/nethub "$REPO"/printd "$REPO"/overlay "$REPO"/packaging "$REPO"/build.sh "$REPO"/README.md "$REPO"/docs \
-        -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat; } | cksum | cut -d' ' -f1
+    { echo "$VERSION ${NOMOD:-mod}"; (cd "$REPO" && find $SRC -type f ! -name '*.pyc' ! -name x8proxy -print0 | sort -z | xargs -0 cat); } |
+        cksum | cut -d' ' -f1
 }
 # a compiler cache, if one is installed (GVX_CC_LAUNCHER= turns it off)
 if [ -z "${GVX_CC_LAUNCHER+set}" ] && command -v ccache >/dev/null 2>&1; then
@@ -245,18 +261,17 @@ STAMP=$(src_stamp)
 arch=$ARCH; case "$arch" in aarch64) arch=arm64 ;; amd64) arch=x86_64 ;; esac
 os=$(echo "$OS" | tr 'A-Z' 'a-z'); [ "$os" = darwin ] && os=macos
 ID=$VERSION-$os-$arch
-BUILDNO=0; OLDSTAMP=
+OLDSTAMP=
 if [ -f "$DIST/release.info" ]; then
-    BUILDNO=$(sed -n 's/^RELEASE_BUILD=//p' "$DIST/release.info"); OLDSTAMP=$(sed -n 's/^RELEASE_STAMP=//p' "$DIST/release.info")
+    OLDSTAMP=$(sed -n 's/^RELEASE_STAMP=//p' "$DIST/release.info")
     OLDVERSION=$(sed -n 's/^RELEASE_VERSION=//p' "$DIST/release.info")
-    [ "$OLDVERSION" = "$VERSION" ] || { BUILDNO=0; OLDSTAMP=; }
+    [ "$OLDVERSION" = "$VERSION" ] || OLDSTAMP=
 fi
 filemode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 if [ "$STAMP" = "$OLDSTAMP" ] && [ -z "$FORCE" ] && [ -d "$DIST/release/$ID" ] && [ -x "$DIST/install.sh" ]; then
-    say "The distribution in $DIST is up to date: release $ID build $BUILDNO"
+    say "The distribution in $DIST is up to date: release $ID"
 else
-    BUILDNO=$((${BUILDNO:-0} + 1))
-    say "Putting the distribution together in $DIST: release $ID build $BUILDNO"
+    say "Putting the distribution together in $DIST: release $ID"
     rm -f "$DIST/release.info"   # (not a distribution while it is being replaced)
     for old in release root gvx-port variants; do rm -rf "${DIST:?}/$old"; done
     REL=$DIST/release/$ID
@@ -373,8 +388,8 @@ else
 "
     cp "$REPO/packaging/install.sh" "$DIST/install.sh"; chmod 755 "$DIST/install.sh"
     cp "$REPO/README.md" "$DIST/README.md"
-    printf 'RELEASE_ID=%s\nRELEASE_OS=%s\nRELEASE_ARCH=%s\nRELEASE_VERSION=%s\nRELEASE_BUILD=%s\nRELEASE_STAMP=%s\n' \
-        "$ID" "$OS" "$arch" "$VERSION" "$BUILDNO" "$STAMP" > "$DIST/release.info"
+    printf 'RELEASE_ID=%s\nRELEASE_OS=%s\nRELEASE_ARCH=%s\nRELEASE_VERSION=%s\nRELEASE_STAMP=%s\n' \
+        "$ID" "$OS" "$arch" "$VERSION" "$STAMP" > "$DIST/release.info"
     cp "$DIST/release.info" "$REL/release.info"
     # the sha256 of every file of the release, which "gvxctl release add" checks
     "$PS/bin/gvxidx" sums "$REL" "$REL/release.sha256"

@@ -82,7 +82,7 @@ static void make_release(const char *dist, const char *id, const char *platform,
     snprintf(p, sizeof p, "%s/port-root/etc/motd", r); put(p, motd, 0644);
     snprintf(p, sizeof p, "%s/port-services/bin/gvxctl", r); put(p, "(the program)\n", 0755);
     snprintf(p, sizeof p, "%s/native-cache/exec", r); mkdirs(p);
-    snprintf(p, sizeof p, "%s/release.info", r); put(p, "RELEASE_BUILD=1\n", 0644);
+    snprintf(p, sizeof p, "%s/release.info", r); put(p, "RELEASE_VERSION=1.0\n", 0644);
     struct vfs_build_layer l[2];
     char d0[2048], d1[2048], err[512];
     snprintf(d0, sizeof d0, "%s/root", r);
@@ -158,7 +158,7 @@ TEST(verify_finds_damage)
     snprintf(p, sizeof p, "%s/release/1.0-test/release.info", dist);
     unlink(p);
     CHECK(verify(dist, "1.0-test") > 0);
-    put(p, "RELEASE_BUILD=1\n", 0644);
+    put(p, "RELEASE_VERSION=1.0\n", 0644);
     /* a symbolic link pointing elsewhere */
     snprintf(p, sizeof p, "%s/release/1.0-test/root/opt/XSoft/a.link", dist);
     unlink(p);

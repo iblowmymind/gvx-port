@@ -376,9 +376,12 @@ members) is in `mock/` and never part of a release.  The last step writes
 `release.sha256` (`gvxidx sums`): the sha256 of every file of the release.
 `packaging/install.sh` (copied into the distribution as `install.sh`) runs the release's
 own `gvxctl release add` and, on an existing install, `gvxctl release use`.
-- **Version**: `VERSION` (or `--version`) plus a build number that goes up whenever the
-  sources a distribution is made from changed (`RELEASE_STAMP`, `RELEASE_BUILD` in
-  release.info).
+- **Version**: `VERSION` (or `--version`), SemVer.  There is no build number: a build from
+  a git checkout is `X.Y.Z+dirty` (the release id too) when a tracked file is changed or
+  a source directory holds an untracked file; ignored files, untracked files elsewhere
+  and trees without git do not count, and `--version` names the version outright.
+  `build.sh --print-version` shows what a build would be.  `RELEASE_STAMP` in release.info is a checksum of the
+  sources, by which build.sh sees that a distribution is up to date.
 - **Rebuilds**: the stages keep stamps of the sources they depend on and redo only on a
   change; the compiler cache makes the unchanged units cheap.
 - Installs made before the reorganization (a patched `root/`) are not converted, and an
