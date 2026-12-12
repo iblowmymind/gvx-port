@@ -798,11 +798,20 @@ static const char *xquartz_display(const char *dpy)
 }
 #endif
 
+/* The display's name as startgvx gets it.  Xerox's startgvx takes a name without a host
+   (":5") for the default display and makes it "unix:0"; "unix:5" it leaves alone (and the
+   runtime hands the host's Xlib ":5" again). */
+static void guest_display(const char *dpy, char *out, size_t n)
+{
+    if (dpy[0] == ':') snprintf(out, n, "unix%s", dpy);
+    else snprintf(out, n, "%s", dpy);
+}
+
 static void start_display(const char *dpy)
 {
     if (!display_up(dpy)) die("cannot open the X display %s", dpy);
     if (!strcmp(C.display_mode, "no") || display_is_sun8(dpy)) {
-        snprintf(gvx_display, sizeof gvx_display, "%s", dpy);
+        guest_display(dpy, gvx_display, sizeof gvx_display);
         return;
     }
     /* GlobalView's window code needs a window manager */
@@ -1189,7 +1198,9 @@ static int startgvx_action(int argc, char **argv)
         av[k++] = argv[i];
     }
     av[k] = NULL;
-    startgvx_env(*d ? d : hostdpy, hostdpy);
+    char gd[256] = "";
+    if (!*d && hostdpy && *hostdpy) guest_display(hostdpy, gd, sizeof gd);
+    startgvx_env(*d ? d : gd, hostdpy);
     const char *cwd = getenv("HOME");
     pid_t pid = guest(NULL, cwd && *cwd ? cwd : "/", "/opt/XSoft/bin/startgvx", av, NULL);
     if (pid < 0) die("cannot run startgvx: %s", strerror(errno));

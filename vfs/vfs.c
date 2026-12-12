@@ -83,6 +83,7 @@ struct ent {
     int gen_has;            /* the generated layer has the name */
     int whiteout;           /* a valid whiteout hides the lowers */
     char whdisk[600];
+    char staledisk[600];    /* union: an ignored stale shadow's on-disk name in the parent's upper */
     int pinned;
 };
 
@@ -440,6 +441,7 @@ static void ent_lookup(struct vfs *v, const struct dst *d, const char *name, str
             e->src = SRC_UPPER;
             e->type = tchar(st.st_mode);
         } else {
+            snprintf(e->staledisk, sizeof e->staledisk, "%s", e->updisk);
             e->updisk[0] = 0;    /* ignored: the release's newer file shows */
             tr(v, "stale", e->guest, "upper", e->host);
         }
@@ -824,6 +826,14 @@ static int copy_up(struct vfs *v, struct dst *d, struct ent *e, int empty)
         if (fd < 0) return -1;
         if (!empty && copy_data(e->host, fd) < 0) { int er = errno; close(fd); unlink(tmp); errno = er; return -1; }
         fchmod(fd, (m.mode & 0777) | 0600);
+        /* the copy keeps the file's time: a change of attributes alone must not look like
+           a change of content */
+        struct stat ls;
+        struct timespec ts[2] = {{0, UTIME_OMIT}, {0, 0}};
+        if (e->src == SRC_INDEX && e->ie) ts[1].tv_sec = (time_t)e->ie->mtime;
+        else if (lstat(e->host, &ls) == 0) ts[1].tv_sec = ls.st_mtime;
+        else ts[1].tv_nsec = UTIME_OMIT;
+        if (!empty) futimens(fd, ts);
         close(fd);
         vfs_meta_set(tmp, &m);
         /* (an entry there already: another process's copy, kept; or a stale shadow, a copy
@@ -881,6 +891,17 @@ static void drop_whiteout(struct vfs *v, struct dst *d, const char *name)
         join(p, sizeof p, d->up, w);
         unlink(p);
     }
+}
+
+/* Remove the ignored stale shadow of E from its directory's upper: the name is about to
+   be removed or made anew, and what is left there must not be taken for the new file. */
+static void drop_stale(struct dst *d, struct ent *e)
+{
+    char p[PMAX];
+    if (!d->up_ok || !e->staledisk[0]) return;
+    join(p, sizeof p, d->up, e->staledisk);
+    unlink(p);
+    e->staledisk[0] = 0;
 }
 
 /* the lowers have something at this name (that a removal must whiteout) */
@@ -1030,6 +1051,7 @@ int vfs_open(struct vfs *v, const char *path, int oflags, mode_t mode)
     if (!creat) { errno = ENOENT; goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
     char hp[PMAX];
+    drop_stale(&w->parent, e);
     disk_new(v, w->parent.up, e->name, e->updisk, sizeof e->updisk);
     join(hp, sizeof hp, w->parent.up, e->updisk);
     fd = open(hp, oflags | O_CLOEXEC, mode & 0777);
@@ -1051,6 +1073,7 @@ int vfs_mkfifo(struct vfs *v, const char *path, mode_t mode)
     if (!is_union(w->e.kind) && (w->e.mountroot || !w->parent.synth)) { rc = mkfifo(w->e.host, mode); goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
     char hp[PMAX];
+    drop_stale(&w->parent, &w->e);
     disk_new(v, w->parent.up, w->e.name, w->e.updisk, sizeof w->e.updisk);
     join(hp, sizeof hp, w->parent.up, w->e.updisk);
     if ((rc = mkfifo(hp, mode & 0777)) == 0) {
@@ -1075,6 +1098,7 @@ int vfs_newname(struct vfs *v, const char *path, char *host, size_t n)
     }
     if (!is_union(w->e.kind) && (w->e.mountroot || !w->parent.synth)) { snprintf(host, n, "%s", w->e.host); rc = 0; goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
+    drop_stale(&w->parent, &w->e);
     disk_new(v, w->parent.up, w->e.name, w->e.updisk, sizeof w->e.updisk);
     join(host, n, w->parent.up, w->e.updisk);
     drop_whiteout(v, &w->parent, w->e.name);
@@ -1298,6 +1322,7 @@ int vfs_mkdir(struct vfs *v, const char *path, mode_t mode)
     if (!is_union(e->kind) && (e->mountroot || !w->parent.synth)) { rc = mkdir(e->host, mode); goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
     char hp[PMAX];
+    drop_stale(&w->parent, e);
     disk_new(v, w->parent.up, e->name, e->updisk, sizeof e->updisk);
     join(hp, sizeof hp, w->parent.up, e->updisk);
     if (e->whiteout || (e->gen_has && w->parent.lowers) || (e->il && e->il->type == VFS_T_DIR)) {
@@ -1367,6 +1392,7 @@ int vfs_unlink(struct vfs *v, const char *path)
     if (e->pinned) { rc = 0; goto out; }
     if (!is_union(e->kind)) { rc = unlink(e->host); goto out; }
     if (lower_has(&w->parent, e) && make_whiteout(v, &w->parent, e) < 0) goto out;
+    drop_stale(&w->parent, e);
     if (e->src == SRC_UPPER && unlink(e->host) < 0) goto out;
     tr(v, "unlink", e->guest, "upper", e->host);
     rc = 0;
@@ -1497,6 +1523,7 @@ int vfs_link(struct vfs *v, const char *from, const char *to)
     if (walk(v, to, 0, b, 0) < 0) goto out;
     if (ensure_upper(v, &b->parent) < 0) goto out;
     char disk[600], dest[PMAX];
+    drop_stale(&b->parent, &b->e);
     disk_new(v, b->parent.up, b->e.name, disk, sizeof disk);
     join(dest, sizeof dest, b->parent.up, disk);
     if (link(a->e.host, dest) < 0) goto out;
@@ -1517,6 +1544,7 @@ int vfs_symlink(struct vfs *v, const char *target, const char *path)
     if (!is_union(w->e.kind) && (w->e.mountroot || !w->parent.synth)) { rc = symlink(target, w->e.host); goto out; }
     if (ensure_upper(v, &w->parent) < 0) goto out;
     char hp[PMAX];
+    drop_stale(&w->parent, &w->e);
     disk_new(v, w->parent.up, w->e.name, w->e.updisk, sizeof w->e.updisk);
     join(hp, sizeof hp, w->parent.up, w->e.updisk);
     if (symlink(target, hp) < 0) goto out;

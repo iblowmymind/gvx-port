@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <stdarg.h>
@@ -366,9 +367,19 @@ static int translate(const struct gvx_layout *L, const struct gvx_exec *x, void 
     snprintf(work, sizeof work, "%s.build", x->path);
     gvx_layout_path(L, L->logs, "translate.log", logf, sizeof logf);
     mkdirs_to(x->path);
+    /* one translation of a program at a time: two processes that run the same new program
+       share the work directory */
+    char lockp[VFS_PATH_MAX + 16];
+    snprintf(lockp, sizeof lockp, "%s.lock", x->path);
+    int lk = open(lockp, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (lk >= 0) while (flock(lk, LOCK_EX) < 0 && errno == EINTR) ;
+    if (is_exec(x->path)) {     /* translated while this process waited */
+        if (lk >= 0) close(lk);
+        return 0;
+    }
     say(log, "exec %s: translating (sha1 %s) into %s", x->guest, x->sha1, x->path);
     pid_t p = fork();
-    if (p < 0) return -1;
+    if (p < 0) { int e = errno; if (lk >= 0) close(lk); errno = e; return -1; }
     if (p == 0) {
         int lf = open(logf, O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (lf >= 0) { dup2(lf, 1); dup2(lf, 2); }
@@ -380,7 +391,9 @@ static int translate(const struct gvx_layout *L, const struct gvx_exec *x, void 
     }
     int st;
     while (waitpid(p, &st, 0) < 0 && errno == EINTR) ;
-    if (!WIFEXITED(st) || WEXITSTATUS(st) || rename(out, x->path) < 0) {
+    int failed = !WIFEXITED(st) || WEXITSTATUS(st) || rename(out, x->path) < 0;
+    if (lk >= 0) { if (!failed) unlink(lockp); close(lk); }
+    if (failed) {
         unlink(out);
         say(log, "exec %s: translation failed (see %s)", x->guest, logf);
         errno = ENOEXEC;
@@ -408,8 +421,10 @@ int gvx_exec_run(struct vfs *v, const struct gvx_layout *L, const char *path, ch
         snprintf(kv[k], sizeof kv[k], "%s=%s", session_env[k], val);
         env_set(env, &n, 1024, session_env[k], kv[k]);
     }
-    snprintf(cwdkv, sizeof cwdkv, "GVX_CWD=%s", vfs_getcwd(v));
-    env_set(env, &n, 1024, "GVX_CWD", cwdkv);
+    if (v) {
+        snprintf(cwdkv, sizeof cwdkv, "GVX_CWD=%s", vfs_getcwd(v));
+        env_set(env, &n, 1024, "GVX_CWD", cwdkv);
+    }
     static char *av[1024];
     if (gvx_exec_argv(x, argv, av, 1024) < 0) { free(x); errno = E2BIG; return -1; }
     char *const *nargv = av;
