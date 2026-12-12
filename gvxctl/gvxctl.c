@@ -713,6 +713,12 @@ static int copy_file_host(const char *src, const char *dst)
         for (ssize_t o = 0, w; o < r; o += w)
             if ((w = write(out, b + o, (size_t)(r - o))) < 0) { rc = -1; break; }
     if (r < 0) rc = -1;
+    /* with the source's time, as cp -p: fixval's verifier of a file takes in its time */
+    struct stat ss;
+    if (rc == 0 && fstat(in, &ss) == 0) {
+        struct timeval tv[2] = {{ss.st_atime, 0}, {ss.st_mtime, 0}};
+        if (futimes(out, tv) < 0) rc = -1;
+    }
     int e = errno;
     close(in);
     if (close(out) < 0 && rc == 0) { rc = -1; e = errno; }
@@ -1069,15 +1075,29 @@ static void start_sds(struct vfs *v)
     char src[VFS_PATH_MAX], dst[VFS_PATH_MAX];
     snprintf(src, sizeof src, "%s/variants/sds/tmp/init.root", L.release);
     P(dst, sizeof dst, L.run, "tmp/init.root");
-    if (file_exists_host(src) && !file_exists_host(dst)) {
-        if (copy_file_host(src, dst) < 0) lg("cannot copy %s: %s", src, strerror(errno));
-        /* (the release is read-only; the File Service rewrites its copy) */
-        chmod(dst, 0644);
-    }
     char stamp[VFS_PATH_MAX], have[300] = "";
     P(stamp, sizeof stamp, L.data, "port-services/fixval.stamp");
     FILE *f = fopen(stamp, "r");
     if (f) { if (!fgets(have, sizeof have, f)) have[0] = 0; fclose(f); have[strcspn(have, "\n")] = 0; }
+    /* until fixval has passed once, the copy is made again when it is not the release's
+       file with the release's time (fixval refuses the script then) */
+    struct stat s1, s2;
+    if (stat(src, &s1) == 0 &&
+        (stat(dst, &s2) < 0 || (!have[0] && (s1.st_mtime != s2.st_mtime || s1.st_size != s2.st_size)))) {
+        if (copy_file_host(src, dst) < 0) lg("cannot copy %s: %s", src, strerror(errno));
+        /* (the release is read-only; the File Service rewrites its copy) */
+        chmod(dst, 0644);
+    }
+    /* fixval stamps the permission list first and the files it names after it: a run that
+       stopped in between leaves a list that no later run accepts the release's files
+       against, so a list stamped alone is dropped and fixval starts from the release's */
+    if (!have[0]) {
+        char pl[VFS_PATH_MAX], pr[VFS_PATH_MAX];
+        P(pl, sizeof pl, L.data, "sds/scsx/bs5800/adm/perm/bs5800");
+        P(pr, sizeof pr, L.data, "sds/scsx/bs5800/adm/perm/ROOT.");
+        if (file_exists_host(pl) && !file_exists_host(pr) && unlink(pl) == 0)
+            lg("File Service: dropped a permission list that fixval stamped without finishing");
+    }
     if (strcmp(have, release_id) && vfs_stat(v, "/scsx/bs5800/etc/fixval", &st) == 0) {
         char *a1[] = {sv("fixval"), sv("/etc/perms/bs5800"), NULL};
         char *a2[] = {sv("fixval"), sv("-l"), sv("/etc/perms/bs5800"), NULL};
