@@ -655,6 +655,48 @@ static int make_install(const char *home, const struct addopts *o, const char *i
     return 0;
 }
 
+/* The file the user's login shell reads at login, where PATH is set: zsh's .zprofile in
+   $ZDOTDIR (asked of zsh itself, which may set it in .zshenv) or the home directory; for
+   bash the first of .bash_profile, .bash_login and .profile that exists; .profile for the
+   other Bourne shells.  0 for a shell with another syntax (fish, csh): its user is told the
+   line and adds it. */
+static int login_profile(const char *h, char *out, size_t n)
+{
+    const char *sh = getenv("SHELL");
+    const char *b = sh && *sh ? (strrchr(sh, '/') ? strrchr(sh, '/') + 1 : sh) : "";
+    if (!h || !*h) h = ".";
+#ifdef __APPLE__
+    if (!*b) b = "zsh";
+#endif
+    if (!strcmp(b, "zsh")) {
+        char dir[PMAX] = "";
+        const char *z = getenv("ZDOTDIR");
+        if (z && *z) snprintf(dir, sizeof dir, "%s", z);
+        else if (sh && *sh == '/' && !strchr(sh, '\'')) {
+            char cmd[PMAX + 80];
+            snprintf(cmd, sizeof cmd, "'%s' -c 'print -r -- \"${ZDOTDIR:-}\"' 2>/dev/null </dev/null", sh);
+            FILE *f = popen(cmd, "r");
+            if (f) {
+                if (!fgets(dir, sizeof dir, f)) dir[0] = 0;
+                pclose(f);
+                dir[strcspn(dir, "\n")] = 0;
+            }
+        }
+        snprintf(out, n, "%s/.zprofile", dir[0] == '/' ? dir : h);
+        return 1;
+    }
+    if (!strcmp(b, "bash")) {
+        static const char *const cand[] = {".bash_profile", ".bash_login", ".profile"};
+        for (int i = 0; i < 3; i++) {
+            snprintf(out, n, "%s/%s", h, cand[i]);
+            if (exists(out)) return 1;
+        }
+        return 1;
+    }
+    snprintf(out, n, "%s/.profile", h);
+    return !*b || !strcmp(b, "sh") || !strcmp(b, "dash") || !strcmp(b, "ksh") || !strcmp(b, "ash") || !strcmp(b, "mksh");
+}
+
 static void offer_path(const char *home, const struct addopts *o)
 {
     char bin[PMAX];
@@ -666,16 +708,12 @@ static void offer_path(const char *home, const struct addopts *o)
     snprintf(cur, sizeof cur, ":%s:", path ? path : "");
     if (strstr(cur, look)) { msg("start GlobalView with: startgvx"); return; }
     const char *h = getenv("HOME");
-#ifdef __APPLE__
-    const char *prof = ".zprofile";
-#else
-    const char *prof = ".profile";
-#endif
     char line[PMAX + 64], rc[PMAX];
     snprintf(line, sizeof line, "export PATH=\"%s:$PATH\"", bin);
-    snprintf(rc, sizeof rc, "%s/%s", h ? h : ".", prof);
+    int known = login_profile(h, rc, sizeof rc);
+    const char *prof = rc;
     int add = o->path >= 0 ? o->path : ask_yesno("Add the GlobalView commands to PATH in your profile?", 1, o->yes) && !o->yes && isatty(0);
-    if (add && h) {
+    if (add && h && known) {
         size_t n = 0;
         char *t = slurp(rc, &n);
         int there = t && strstr(t, line);
@@ -684,7 +722,7 @@ static void offer_path(const char *home, const struct addopts *o)
         if (f) { fprintf(f, "%s\n", line); fclose(f); }
         msg("%s %s; in a new terminal start GlobalView with: startgvx", there ? "PATH is set in" : "added the PATH line to", rc);
     } else
-        msg("start GlobalView with %s/startgvx, or put this line in your %s:\n  %s", bin, prof, line);
+        msg("start GlobalView with %s/startgvx, or put this line in your %s:\n  %s", bin, known ? prof : "shell's startup file (in its own syntax)", line);
 }
 
 static int release_add(int argc, char **argv, const char *own_home)
