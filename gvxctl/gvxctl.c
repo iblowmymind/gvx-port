@@ -635,7 +635,7 @@ static void gen_files(struct vfs *v)
        it, an sh script that states the settings in effect */
     snprintf(b, sizeof b,
              "#!/bin/sh\n"
-             "# xnsup - written by gvxctl for this session from config/gvx-port.toml.  gvxctl starts\n"
+             "# xnsup (GENERATED DYNAMICALLY, CHANGES HERE WILL BE OVERWRITTEN! See gvx-port.toml)\n"
              "# the XNS services itself (%s%s); what it runs:\n"
              "#   /opt/XSoft/Comm/bin/xnsstart %s0 -d /dev/le\n"
              "#   /opt/XSoft/Comm/bin/tihelper \"default domain\" \"%s\" \"default organization\" \"%s\" "
