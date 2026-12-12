@@ -53,10 +53,11 @@ int rt_is_mapped(uint32_t a, uint32_t len)
 int rt_prot_of(uint32_t a) { return gprot[a >> 12]; }
 int rt_protect(uint32_t a, uint32_t len, int prot)
 {
+    uint32_t m = rt_hps - 1, lo = a & ~m, hi = (a + len + m) & ~m;       /* (whole host pages) */
     for (uint32_t p = a >> 12; p < (a + len + 4095) >> 12 && p < (WINDOW >> 12); p++) gprot[p] = (uint8_t)prot;
-    return mprotect(G2H(a & ~0xfffu), (len + 0xfff) & ~0xfffu, prot & (PROT_READ | PROT_WRITE));
+    return mprotect(G2H(lo), hi - lo, prot & (PROT_READ | PROT_WRITE));
 }
-void rt_force_writable(uint32_t ga) { mprotect(G2H(ga & ~0xfffu), 4096, PROT_READ | PROT_WRITE); }
+void rt_force_writable(uint32_t ga) { mprotect(G2H(ga & ~(rt_hps - 1)), rt_hps, PROT_READ | PROT_WRITE); }
 int rt_unmap(uint32_t a, uint32_t len)
 {
     uint32_t m = rt_hps - 1, lo = (a + m) & ~m, hi = (a + len) & ~m;   /* (whole host pages) */
@@ -93,7 +94,10 @@ static int zero(uint32_t a, uint32_t len)
 
 TEST(pcr_data_segment_survives_the_next_segment)
 {
-    const uint32_t data = 0xb2a000, dlen = 0x1de000, tmp = 0xd08000, heap = 0x80000;
+    /* PCR's own addresses; where the host's pages are larger than the guest's (16K on
+     * macOS arm64) the data segment starts on a host page, as the loader would have it */
+    const uint32_t big = rt_hps > 0x2000, pg = big ? rt_hps : 0x2000;
+    const uint32_t data = big ? 0xb28000 : 0xb2a000, tmp = 0xd08000, dlen = tmp - data, heap = 0x80000;
     /* the data segment, as the program has it */
     REQUIRE(mmap(G2H(data), dlen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
     rt_mark(data, dlen, 1);
@@ -107,11 +111,11 @@ TEST(pcr_data_segment_survives_the_next_segment)
     rt_unmap(data, dlen);
     CHECK_EQ(shmat_(id1, data), (long)data);
     CHECK(same(data, dlen, 3));
-    rt_protect(data + 0x2000, 0x2000, PROT_READ);         /* (a page the guest protected) */
+    rt_protect(data + pg, pg, PROT_READ);                 /* (a page the guest protected) */
     CHECK_EQ(shmdt_(tmp), 0);
     CHECK_EQ(rmid_(id1), 0);
     CHECK(same(data, dlen, 3));
-    CHECK_EQ(rt_prot_of(data + 0x2000), PROT_READ);
+    CHECK_EQ(rt_prot_of(data + pg), PROT_READ);
     CHECK_EQ(rt_prot_of(data), PROT_READ | PROT_WRITE);
     /* the heap's first segment, at the address the temporary attachment had */
     long id2 = shmget_(heap);
@@ -122,7 +126,7 @@ TEST(pcr_data_segment_survives_the_next_segment)
     /* each is its own memory */
     memset(G2H(tmp), 0x5a, heap);
     CHECK(same(data, dlen, 3));
-    rt_protect(data + 0x2000, 0x2000, PROT_READ | PROT_WRITE);
+    rt_protect(data + pg, pg, PROT_READ | PROT_WRITE);
     fill(data, dlen, 9);
     CHECK_EQ(G2H(tmp)[0], 0x5a);
     CHECK_EQ(G2H(tmp)[heap - 1], 0x5a);

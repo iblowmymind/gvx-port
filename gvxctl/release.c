@@ -779,6 +779,7 @@ static int release_add(int argc, char **argv, const char *own_home)
     rm_tree(partial);
     msg("adding release %s to %s", id, home);
     if (*unpack) {
+        chmod(rel, 0755);
         if (rename(rel, partial) < 0) { rm_tree(unpack); return err("%s: %s", partial, strerror(errno)); }
         rm_tree(unpack);
     } else if (copy_tree(rel, partial) < 0) {
@@ -795,10 +796,16 @@ static int release_add(int argc, char **argv, const char *own_home)
     }
     char old[PMAX];
     snprintf(old, sizeof old, "%s/%s.old.%d", rels, id, (int)getpid());
-    if (exists(dst) && rename(dst, old) < 0) { rm_tree(partial); return err("%s: %s", dst, strerror(errno)); }
+    /* (a release is read-only, and macOS does not move a directory its owner cannot write) */
+    if (exists(dst) && (chmod(dst, 0755), rename(dst, old)) < 0) {
+        int e = errno;
+        chmod(dst, 0555);
+        rm_tree(partial);
+        return err("%s: %s", dst, strerror(e));
+    }
     if (rename(partial, dst) < 0) {
         int e = errno;
-        if (exists(old)) rename(old, dst);
+        if (exists(old) && rename(old, dst) == 0) chmod(dst, 0555);
         rm_tree(partial);
         return err("%s: %s", dst, strerror(e));
     }
@@ -901,7 +908,8 @@ static int release_remove(const char *home, const char *id)
     /* renamed out of the way first, so a half-removed release is never taken for one */
     char gone[PMAX];
     snprintf(gone, sizeof gone, "%s/releases/.removing.%s.%d", home, id, (int)getpid());
-    if (rename(p, gone) < 0) { close(fd); return err("%s: %s", p, strerror(errno)); }
+    chmod(p, 0755);                 /* (read-only; macOS does not move such a directory) */
+    if (rename(p, gone) < 0) { int e = errno; chmod(p, 0555); close(fd); return err("%s: %s", p, strerror(e)); }
     int rc = rm_tree(gone);
     close(fd);
     if (rc < 0) return err("%s: %s", gone, strerror(errno));
