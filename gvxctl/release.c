@@ -420,7 +420,7 @@ static void walk_release(struct verify *v, const char *rel)
         v->seen[k] = 1;
         uint8_t got[32];
         if (vfs_sha256_file(h, got) < 0) problem(v, "%s: %s", r, strerror(errno));
-        else if (memcmp(got, v->sums.h[k], 32)) problem(v, "%s: changed (its sha256 is not the one in release.sha256)", r);
+        else if (memcmp(got, v->sums.h[k], 32)) problem(v, "%s: changed (its checksum does not match the one in release.sha256)", r);
         v->files++;
     }
     closedir(d);
@@ -767,13 +767,13 @@ static int release_add(int argc, char **argv, const char *own_home)
     if (exists(dst)) {
         if (!o.force) {
             if (*unpack) rm_tree(unpack);
-            msg("release %s is installed already (--force installs it again)", id);
+            msg("release %s is installed already", id);
             if (first) return err("%s has no configuration: not an install", home);
             return 0;
         }
         if (!strcmp(cur, id) && session_lock(home, &lockfd) < 0) {
             if (*unpack) rm_tree(unpack);
-            return err("a session of release %s is running: stop it first (gvxctl stop)", id);
+            return err("a session of release %s is running: stop it first", id);
         }
     }
     rm_tree(partial);
@@ -791,7 +791,7 @@ static int release_add(int argc, char **argv, const char *own_home)
     int bad = gvx_release_verify(partial, scratch, vid, sizeof vid, vplat, sizeof vplat);
     if (bad || strcmp(vid, id)) {
         rm_tree(partial);
-        return err("release %s failed its check (%d problems): not added", id, bad);
+        return err("release %s failed check (%d problems): not added", id, bad);
     }
     char old[PMAX];
     snprintf(old, sizeof old, "%s/%s.old.%d", rels, id, (int)getpid());
@@ -812,7 +812,7 @@ static int release_add(int argc, char **argv, const char *own_home)
         msg("release %s is the current release", id);
         if (o.license) { if (install_license(home, o.license)) return 1; }
         else if (!o.nolicense && !o.yes && isatty(0)) {
-            printf("Your GlobalView license file (license.dat; empty for the 6-day grace period): ");
+            printf("Your GlobalView license file (license.dat), leave blank for 6-day grace period): ");
             fflush(stdout);
             char b[PMAX];
             if (fgets(b, sizeof b, stdin)) {
@@ -821,10 +821,10 @@ static int release_add(int argc, char **argv, const char *own_home)
             }
         }
         snprintf(p, sizeof p, "%s/data/license.dat", home);
-        if (!exists(p)) msg("no license installed: GlobalView runs on its 6-day grace period (gvxctl license FILE)");
+        if (!exists(p)) msg("no license installed, GlobalView runs on a 6-day grace period (use gvxctl license FILE later to install it)");
         static const char *const need[] = {"xdpyinfo", "xprop", "xmodmap", NULL};
         for (int i = 0; need[i]; i++)
-            if (!on_path(need[i])) msg("warning: %s is not installed (X11 utilities; gvxctl doctor)", need[i]);
+            if (!on_path(need[i])) msg("warning: %s is not installed! use gvxctl doctor", need[i]);
         offer_path(home, &o);
     } else {
         if (o.license && install_license(home, o.license)) return 1;
@@ -868,21 +868,20 @@ static int release_use(const char *home, const char *id)
     size_t n;
     char *m = slurp(p, &n);
     char platform[64] = "";
-    if (!m) return err("no release %s in %s/releases (gvxctl release list)", id, home);
+    if (!m) return err("no release %s in %s/releases", id, home);
     json_str(m, "platform", platform, sizeof platform);
     free(m);
     if (strcmp(platform, gvx_host_platform())) return err("release %s is for %s, not %s", id, platform, gvx_host_platform());
     int fd;
     if (session_lock(home, &fd) < 0) {
-        if (errno == EWOULDBLOCK) return err("a session is running: stop it first (gvxctl stop)");
+        if (errno == EWOULDBLOCK) return err("a session is running, stop it first");
         return err("%s/run/session.lock: %s", home, strerror(errno));
     }
     current_id(home, cur, sizeof cur);
     if (!strcmp(cur, id)) { close(fd); msg("release %s is the current release already", id); return 0; }
     if (set_current(home, id) < 0) { close(fd); return err("releases/current: %s", strerror(errno)); }
     close(fd);
-    msg("release %s is the current release (was %s); config/ and data/ are as they were", id, *cur ? cur : "none");
-    msg("tip: a backup of your data before its first start: gvxctl backup create");
+    msg("release %s is now the current release (was %s)", id, *cur ? cur : "none");
     return 0;
 }
 
@@ -894,11 +893,11 @@ static int release_remove(const char *home, const char *id)
     if (!is_dir(p)) return err("no release %s in %s/releases", id, home);
     int fd;
     if (session_lock(home, &fd) < 0) {
-        if (errno == EWOULDBLOCK) return err("a session is running: stop it first (gvxctl stop)");
+        if (errno == EWOULDBLOCK) return err("a session is running, stop it first");
         return err("%s/run/session.lock: %s", home, strerror(errno));
     }
     current_id(home, cur, sizeof cur);
-    if (!strcmp(cur, id)) { close(fd); return err("release %s is the current release: use another one first", id); }
+    if (!strcmp(cur, id)) { close(fd); return err("release %s is the current release, cannot remove", id); }
     /* renamed out of the way first, so a half-removed release is never taken for one */
     char gone[PMAX];
     snprintf(gone, sizeof gone, "%s/releases/.removing.%s.%d", home, id, (int)getpid());
@@ -965,7 +964,7 @@ static int find_meta(const char *dir, const char *rel, char *out, size_t n, int 
 static int locked(const char *home, int *fd)
 {
     if (session_lock(home, fd) == 0) return 0;
-    if (errno == EWOULDBLOCK) err("a session is running: stop it first (gvxctl stop)");
+    if (errno == EWOULDBLOCK) err("a session is running, stop it first");
     else err("%s/run/session.lock: %s", home, strerror(errno));
     return -1;
 }
@@ -1129,7 +1128,7 @@ static int backup_create(const char *home, const char *name, const char *release
         if (!ok) {
             unlink(part);
             close(fd);
-            return err("this computer's tar does not keep extended attributes (checked with %s): no backup", member);
+            return err("this tar does not keep extended attributes (checked with %s), no backup", member);
         }
         msg("extended attributes kept (checked with %s)", member);
     } else
@@ -1212,7 +1211,7 @@ static int backup_restore(const char *home, const char *name)
     }
     rm_tree(tmp);
     close(fd);
-    msg("restored %s; the config/ and data/ it replaced are in %s", strrchr(file, '/') + 1, keep);
+    msg("restored %s, files before restore are in %s", strrchr(file, '/') + 1, keep);
     return 0;
 }
 
@@ -1274,7 +1273,7 @@ int gvx_cmd_doctor(int argc, char **argv, const char *home)
         int b = gvx_release_verify(dir, scratch, id, sizeof id, plat, sizeof plat);
         if (!b && strcmp(id, cur)) { printf("  the manifest names release %s\n", id); b++; }
         if (!b && strcmp(plat, gvx_host_platform())) { printf("  for %s, this computer is %s\n", plat, gvx_host_platform()); b++; }
-        printf(b ? "release %s: %d problems\n" : "release %s: ok (indexes, manifest and files verified)\n", cur, b);
+        printf(b ? "release %s: %d problems\n" : "release %s: ok\n", cur, b);
         problems += b;
         if (!b && c.sds) {
             snprintf(p, sizeof p, "%s/variants/sds", dir);
@@ -1317,7 +1316,7 @@ int gvx_cmd_doctor(int argc, char **argv, const char *home)
             int empty = s != NULL;
             while (s && (f = readdir(s))) if (strcmp(f->d_name, ".") && strcmp(f->d_name, "..")) empty = 0;
             if (s) closedir(s);
-            if (!empty) { printf("  run/%s: left by a session that did not end cleanly (gvxctl stop cleans up)\n", e->d_name); left++; }
+            if (!empty) { printf("  run/%s: left dirty by a previous session, use gvxctl stop to clean up\n", e->d_name); left++; }
         }
         if (d) closedir(d);
         int procs = install_processes(home, getpid());

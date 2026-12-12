@@ -9,8 +9,7 @@
 #include <string.h>
 
 const char gvx_cfg_default_text[] =
-    "# gvx-port.toml - the settings of this GlobalView install (read by gvxctl at each start;\n"
-    "# gvxctl config check tests a change, gvxctl config show prints what is in effect)\n"
+    "# gvx-port.toml - Settings file for gvx-port\n"
     "\n"
     "[session]\n"
     "sds = false                # Shared Document Services (Clearinghouse, File Service ...)\n"
