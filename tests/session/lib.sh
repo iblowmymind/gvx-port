@@ -2,7 +2,7 @@
 #
 # The session tests drive a real GlobalView session of an installed release: they need an
 # install (GVX_HOME, default $HOME/GlobalView), an X server with a window manager on
-# $DISPLAY, and xdotool and xwininfo.  They are not part of make test.
+# $DISPLAY, and xdotool and xwininfo.  They are not part of the unit tests (packaging/Makefile).
 
 GVX_HOME=${GVX_HOME:-$HOME/GlobalView}
 GVXCTL=$GVX_HOME/bin/gvxctl

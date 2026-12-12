@@ -1,5 +1,5 @@
 # gvsh.mk - gvsh: dash, toybox's commands and the port's Solaris commands, one program whose
-# file system calls go to the guest's view (vfs/redirect.h).  Included by the Makefile.
+# file system calls go to the guest's view (vfs/redirect.h).  Included by packaging/Makefile.
 #
 # The vendored sources (gvsh/vendor, see the VENDOR files) are compiled as they are; what
 # configure and toybox's kconfig would make is in gvsh/dash-config.h, gvsh/dash-builtins.def.in

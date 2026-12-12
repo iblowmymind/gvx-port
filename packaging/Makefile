@@ -1,11 +1,13 @@
 # Makefile - the port's own C components and their tests.
 #
-#   make            build the libraries and programs below into $(OUT)
-#   make test       build and run every unit test (no Xerox media needed)
-#   make clean
+# Run from the repository's root (the paths below are relative to it):
 #
-# build.sh drives the whole build (CDs, mock install, translation); this file covers what
-# can be built and tested without the media.  Objects go to $(OUT) (under the ignored
+#   make -f packaging/Makefile          build the libraries and programs below into $(OUT)
+#   make -f packaging/Makefile test     build and run every unit test (no Xerox media needed)
+#   make -f packaging/Makefile clean
+#
+# build.sh drives the whole build (CDs, mock install, translation) and is what builds
+# GlobalView; this file covers what can be built and tested without the media.  Objects go to $(OUT) (under the ignored
 # build/ directory), never next to the sources.
 OUT     ?= build/make
 CC      ?= cc
@@ -134,7 +136,7 @@ $(OUT)/tests/vfs-fuzz: tests/vfs-fuzz/fuzz.c tests/unit/vfs_fixture.h $(LIBVFS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $< $(LIBVFS)
 
-# make test runs a short fuzz in both case modes; make fuzz the long one (plan: 1e6 steps)
+# the test target runs a short fuzz in both case modes; fuzz the long one (plan: 1e6 steps)
 FUZZ_SHORT ?= 20000
 FUZZ_STEPS ?= 1000000
 fuzz: $(OUT)/tests/vfs-fuzz
