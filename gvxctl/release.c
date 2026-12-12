@@ -812,7 +812,7 @@ static int release_add(int argc, char **argv, const char *own_home)
         msg("release %s is the current release", id);
         if (o.license) { if (install_license(home, o.license)) return 1; }
         else if (!o.nolicense && !o.yes && isatty(0)) {
-            printf("Your GlobalView license file (license.dat, leave blank for 6-day grace period): ");
+            printf("Your GlobalView license file (license.dat), leave blank for 6-day grace period: ");
             fflush(stdout);
             char b[PMAX];
             if (fgets(b, sizeof b, stdin)) {
