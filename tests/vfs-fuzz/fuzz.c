@@ -41,6 +41,9 @@ static const char *const names[] = {"a", "b", "sub", "d", "c", "x", ".wh.q", "~e
 static unsigned nnames = 11;
 #define NNAMES nnames
 
+#define NRECENT 24
+static char recent[NRECENT][2900];
+static long recent_step[NRECENT];
 static void fail(const char *fmt, ...)
 {
     va_list ap;
@@ -50,6 +53,12 @@ static void fail(const char *fmt, ...)
     fputc('\n', stderr);
     va_end(ap);
     fprintf(stderr, "vfs-fuzz: fixture kept in %s\n", F.dir);
+    /* what led here, and what is on the disk (the log is all there is of a CI run) */
+    for (long k = step > NRECENT ? step - NRECENT : 0; k <= step; k++)
+        if (recent[k % NRECENT][0] && recent_step[k % NRECENT] == k) fprintf(stderr, "vfs-fuzz:   %ld: %s\n", k, recent[k % NRECENT]);
+    char cmd[1400];
+    snprintf(cmd, sizeof cmd, "find '%s' -ls 2>&1 | sed 's|%s||' | head -800 >&2", F.dir, F.dir);
+    if (system(cmd) != 0) fprintf(stderr, "vfs-fuzz: could not list the fixture\n");
     exit(1);
 }
 
@@ -396,6 +405,8 @@ static void one_step(void)
     }
     }
     if (verbose) fprintf(stderr, "%ld: %s = %d\n", step, desc, res);
+    snprintf(recent[step % NRECENT], sizeof recent[0], "%s = %d", desc, res);
+    recent_step[step % NRECENT] = step;
     for (int i = 0; i < nt; i++) {
         struct stat st;
         char hp[1400];
