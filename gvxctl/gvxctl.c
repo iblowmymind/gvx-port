@@ -1497,6 +1497,9 @@ static int cmd_stop(int argc, char **argv)
         return 0;
     }
     int sup = supervisor_pid();
+    /* only the process that registered as this session's supervisor is signalled (its
+       number may have gone to another process since) */
+    if (sup > 0 && !gvx_pid_alive(pid_dir, sup)) sup = -1;
     if (sup > 0 && !force) {
         kill(sup, SIGTERM);
         for (int i = 0; i < 600; i++) {
@@ -1608,6 +1611,9 @@ int main(int argc, char **argv)
         gvx_cfg_print(&C, stdout);
         return 0;
     }
+    /* a session and everything around it (stop and status clean up run/, sh and fileservice
+       start processes that write into data/) belong to the install's owner */
+    if (getuid() == 0 && !(argc >= 2 && !strcmp(argv[1], "version"))) die("GlobalView is not installed or run as root");
     if (!strcmp(me, "startgvx")) return cmd_start(argc - 1, argv + 1);
     if (argc < 2) return usage();
     const char *c = argv[1];
