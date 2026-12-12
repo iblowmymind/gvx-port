@@ -184,6 +184,10 @@ The default keyboard mapping is for a US English keyboard.
 
 ## Changelog
 
+**v0.1.1 (12/12/2026)**
+- Fix file service setup (fixval refuses init.root)
+- Remove time server stub, implement I_PEEK for standalone operation, GVDS Time Service works now
+
 **v0.1.0 (12/12/2026)**
 - Initial release after the complete rewrite, releases are now immutable
 
