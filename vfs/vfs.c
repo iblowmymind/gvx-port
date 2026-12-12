@@ -1518,7 +1518,8 @@ int vfs_link(struct vfs *v, const char *from, const char *to)
     if (b->e.exists) { errno = EEXIST; goto out; }
     if (a->e.type == VFS_T_DIR) { errno = EPERM; goto out; }
     if (a->e.mi != b->e.mi) { errno = EXDEV; goto out; }
-    if (!is_union(a->e.kind)) { rc = link(a->e.host, b->e.host); goto out; }
+    /* (linkat: macOS link() follows a symbolic link, the guest's does not) */
+    if (!is_union(a->e.kind)) { rc = linkat(AT_FDCWD, a->e.host, AT_FDCWD, b->e.host, 0); goto out; }
     if (a->e.src != SRC_UPPER && copy_up(v, &a->parent, &a->e, 0) < 0) goto out;
     if (walk(v, to, 0, b, 0) < 0) goto out;
     if (ensure_upper(v, &b->parent) < 0) goto out;
@@ -1526,7 +1527,7 @@ int vfs_link(struct vfs *v, const char *from, const char *to)
     drop_stale(&b->parent, &b->e);
     disk_new(v, b->parent.up, b->e.name, disk, sizeof disk);
     join(dest, sizeof dest, b->parent.up, disk);
-    if (link(a->e.host, dest) < 0) goto out;
+    if (linkat(AT_FDCWD, a->e.host, AT_FDCWD, dest, 0) < 0) goto out;
     drop_whiteout(v, &b->parent, b->e.name);
     rc = 0;
 out:

@@ -268,7 +268,7 @@ int rt_fs_mkdir(const char *p, mode_t mode) { VCALL(vfs_mkdir(rt_vfs, p, mode), 
 int rt_fs_rmdir(const char *p) { VCALL(vfs_rmdir(rt_vfs, p), rmdir(p)); }
 int rt_fs_unlink(const char *p) { VCALL(vfs_unlink(rt_vfs, p), unlink(p)); }
 int rt_fs_rename(const char *a, const char *b) { VCALL(vfs_rename(rt_vfs, a, b), rename(a, b)); }
-int rt_fs_link(const char *a, const char *b) { VCALL(vfs_link(rt_vfs, a, b), link(a, b)); }
+int rt_fs_link(const char *a, const char *b) { VCALL(vfs_link(rt_vfs, a, b), linkat(AT_FDCWD, a, AT_FDCWD, b, 0)); }
 int rt_fs_symlink(const char *t, const char *p) { VCALL(vfs_symlink(rt_vfs, t, p), symlink(t, p)); }
 ssize_t rt_fs_readlink(const char *p, char *buf, size_t n)
 {
