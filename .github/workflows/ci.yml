@@ -79,7 +79,7 @@ jobs:
           (cd media && if command -v sha256sum >/dev/null; then sha256sum -c ../packaging/media.sha256; else shasum -a 256 -c ../packaging/media.sha256; fi)
 
       - name: Unit tests
-        run: make test
+        run: make -f packaging/Makefile test
 
       - name: Full build (build.sh --no-install)
         run: |

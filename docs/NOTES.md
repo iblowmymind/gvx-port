@@ -415,17 +415,17 @@ a session or of an interrupted release command, and the host's X utilities.
 
 ## Tests
 
-`make test` runs the unit tests (`tests/unit`, the library and the runtime's file layer with
+`make -f packaging/Makefile test` runs the unit tests (`tests/unit`, the library and the runtime's file layer with
 stubs), the repository checks (`tests/check-env.sh`; `tests/check-repo.sh`: no .py or .sh
 in the port's port-root files or a built release, no "/tmp/ in the host programs' sources
-outside the mount table) and a short differential fuzz of the VFS in both case modes; `make fuzz` is the long
-fuzz, `make fuzz-every` the one that compares the whole tree after every step.
+outside the mount table) and a short differential fuzz of the VFS in both case modes; `make -f packaging/Makefile fuzz` is the long
+fuzz, `make -f packaging/Makefile fuzz-every` the one that compares the whole tree after every step.
 `tests/session/run.sh` drives a real session of a fresh install on an X display with a
 window manager (xdotool): first boot (every application of newAppls loaded), logon, `gvxctl
 stop`, second boot, logon, stop, and then the immutability (the release is as installed)
 and confinement (nothing new in /tmp, /var/tmp, /dev/shm, the home directory outside the
 install, no System V IPC objects left) comparisons.  It takes about half an hour and is
-not part of `make test`; the logon password comes from `GVX_TEST_PASSWORD`.  On an install
+not part of `make -f packaging/Makefile test`; the logon password comes from `GVX_TEST_PASSWORD`.  On an install
 that booted before: `failed-start.sh` (an X display that cannot be opened, `sds = true`
 without `variants/sds`), `forced-kill.sh supervisor|both|gvxpackage` (kill -9 of gvxctl, of
 gvxctl and its watchdog, of GVXPackage: nothing of the session is left within 15 s) and
@@ -471,7 +471,7 @@ the UNIX Printing printers, and `/opt/XSoft/Comm/bin/xnsup` (an sh script that o
 the XNS settings; gvxctl starts xnsstart and tihelper itself).
 
 gvsh (`gvsh/`) is one C program: dash 0.5.12 as `sh`, commands from toybox 0.8.15
-(`gvsh/vendor`, each with a VENDOR file and SHA256SUMS that `make test` checks) and the
+(`gvsh/vendor`, each with a VENDOR file and SHA256SUMS that `make -f packaging/Makefile test` checks) and the
 Solaris commands the port answers itself (`swap`, `psrinfo`, `autopush`, `ipcs`, `ipcrm`,
 `uname`, `ps`, `date`, `banner`, `line`, `ifconfig`, `mount`, `lp`, ...).  It is compiled
 with `vfs/redirect.h`, whose macros send every file, directory, exec and account call to
@@ -485,7 +485,7 @@ that was run).  The command lines GlobalView hands to `system()` and `popen()` r
 untouched (`lp`, `lpstat` and `cancel` are its commands).  No shell script of the port runs
 during a session, and no program of the host (tests/session/no-port-scripts.sh).
 
-Environment variables: `tests/check-env.sh` (part of `make test`) lists every `GVX_` name
+Environment variables: `tests/check-env.sh` (part of `make -f packaging/Makefile test`) lists every `GVX_` name
 the sources use, in groups, and fails on an unlisted one or one this list does not name.
 Set by the user: `GVX_HOME` (the install), `GVX_TRACE`, `GVX_CACHE_STRICT` (no translation
 at run time: a program without native code fails).  Set by gvxctl for the session's

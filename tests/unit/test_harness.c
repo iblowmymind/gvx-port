@@ -1,4 +1,4 @@
-/* test_harness.c - the harness checks itself (and `make test` has something to run
+/* test_harness.c - the harness checks itself (and the test target has something to run
    before the first component has tests of its own) */
 #include "harness.h"
 

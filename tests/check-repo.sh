@@ -1,5 +1,5 @@
 #!/bin/sh
-# check-repo.sh [RELEASE_DIR...] - the repository checks (run by make test from the
+# check-repo.sh [RELEASE_DIR...] - the repository checks (run by packaging/Makefile's test target from the
 # repository; tests/check-env.sh is the third):
 #   1. no Python and no shell script file (*.py, *.pyc, *.sh) in what a release is made of:
 #      the port's files of port-root (overlay/port-root) and, when one is given or build.sh
@@ -26,7 +26,7 @@ done
 # ------------------------------------------------------------------ 2
 srcs=$(find gvxctl vfs runtime xnskernel x8proxy nethub printd translator -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' \) \
            ! -path vfs/layout.c ! -path vfs/layout.h 2>/dev/null)
-srcs="$srcs $(ls gvsh/*.c gvsh/*.h 2>/dev/null) packaging/install.sh build.sh Makefile"
+srcs="$srcs $(ls gvsh/*.c gvsh/*.h 2>/dev/null) packaging/install.sh build.sh packaging/Makefile"
 hits=$(grep -nE "[\"']/tmp/" $srcs)
 if [ -n "$hits" ]; then
     echo "$hits" | sed 's/^/check-repo: a host path in \/tmp: /'

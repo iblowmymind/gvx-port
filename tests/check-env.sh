@@ -1,7 +1,7 @@
 #!/bin/sh
 # check-env.sh - every GVX_ environment variable the sources use is one of the documented
 # ones: it is in one of the lists below, and each of them is named in docs/NOTES.md
-# ("Environment variables").  Run by make test from the repository.
+# ("Environment variables").  Run by the unit tests (packaging/Makefile, target test) from the repository.
 #
 # The groups:
 #   user        set by the user: the install to use, and debugging that overrides the file
@@ -22,7 +22,7 @@ until=""
 cd "$(dirname "$0")/.." || exit 2
 known=" $(echo $user $internal $developer $build $test $until) "
 # a GVX_ name in a string or a shell expansion (macros and header guards are not quoted)
-used=$(find gvxctl runtime vfs xnskernel x8proxy gvsh printd nethub mock translator tests overlay packaging .github build.sh Makefile \
+used=$(find gvxctl runtime vfs xnskernel x8proxy gvsh printd nethub mock translator tests overlay packaging .github build.sh \
            -type f \( -name '*.c' -o -name '*.h' -o -name '*.py' -o -name '*.sh' -o -name Makefile -o -name '*.sed' -o -name '*.yml' \
            -o ! -name '*.*' \) ! -name check-env.sh 2>/dev/null |
        xargs grep -ohE "[\"'\$]\{?GVX_[A-Z0-9_]+([^A-Za-z0-9_]|\$)" |

@@ -138,7 +138,7 @@ if [ -n "$miss" ]; then
 fi
 export CC
 # the translator (gvxtranslate) and the port's other programs (make rebuilds what changed)
-make -C "$REPO" OUT="$BUILD/make" CC="$CC" all >/dev/null || die "make failed"
+make -C "$REPO" -f packaging/Makefile OUT="$BUILD/make" CC="$CC" all >/dev/null || die "make failed"
 GVXT="$BUILD/make/bin/gvxtranslate --runtime $REPO"
 # the X11 development files (Xlib for the runtime, libXau for x8proxy)
 XF="$($GVXT flags x11) $($GVXT flags xau)"
