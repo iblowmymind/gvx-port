@@ -36,6 +36,7 @@
 #include "../nethub/probe.h"
 #include <dirent.h>
 #include <errno.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
@@ -699,6 +700,26 @@ static void first_start(struct vfs *v)
     }
 }
 
+static int copy_file_host(const char *src, const char *dst)
+{
+    int in = open(src, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return -1;
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out < 0) { int e = errno; close(in); errno = e; return -1; }
+    char b[65536];
+    ssize_t r = 0;
+    int rc = 0;
+    while (rc == 0 && (r = read(in, b, sizeof b)) > 0)
+        for (ssize_t o = 0, w; o < r; o += w)
+            if ((w = write(out, b + o, (size_t)(r - o))) < 0) { rc = -1; break; }
+    if (r < 0) rc = -1;
+    int e = errno;
+    close(in);
+    if (close(out) < 0 && rc == 0) { rc = -1; e = errno; }
+    if (rc < 0) { unlink(dst); errno = e; }
+    return rc;
+}
+
 /* ------------------------------------------------------------------ the display */
 static char gvx_display[64];
 static int display_is_sun8(const char *d)
@@ -719,6 +740,9 @@ static int display_is_sun8(const char *d)
 }
 static int display_up(const char *d)
 {
+    /* the name goes into shell commands here and below: a display name's characters only */
+    for (const char *c = d; *c; c++)
+        if (!isalnum((unsigned char)*c) && !strchr("._:/-", *c)) return 0;
     char cmd[512];
     snprintf(cmd, sizeof cmd, "xdpyinfo -display '%s' >/dev/null 2>&1", d);
     return system(cmd) == 0;
@@ -1046,9 +1070,7 @@ static void start_sds(struct vfs *v)
     snprintf(src, sizeof src, "%s/variants/sds/tmp/init.root", L.release);
     P(dst, sizeof dst, L.run, "tmp/init.root");
     if (file_exists_host(src) && !file_exists_host(dst)) {
-        char cmd[3 * VFS_PATH_MAX];
-        snprintf(cmd, sizeof cmd, "cp -p '%s' '%s'", src, dst);
-        if (system(cmd) != 0) lg("cannot copy %s", src);
+        if (copy_file_host(src, dst) < 0) lg("cannot copy %s: %s", src, strerror(errno));
         /* (the release is read-only; the File Service rewrites its copy) */
         chmod(dst, 0644);
     }
