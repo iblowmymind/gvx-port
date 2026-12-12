@@ -252,33 +252,22 @@ static void copy_view(const char *g)
 }
 
 /* ------------------------------------------------------------------ operations */
-#define BOTH(vcall, rcall) do { \
+#define BOTH_(vcall, rcall, same_errno) do { \
         errno = 0; int vr_ = (vcall); int ve_ = errno; \
         errno = 0; int rr_ = (rcall); int re_ = errno; \
-        if ((vr_ < 0) != (rr_ < 0) || (vr_ < 0 && ve_ != re_)) \
+        if ((vr_ < 0) != (rr_ < 0) || (vr_ < 0 && (same_errno) && ve_ != re_)) \
             fail("%s: vfs %d (%s) ref %d (%s)", desc, vr_, strerror(ve_), rr_, strerror(re_)); \
         res = vr_; \
     } while (0)
-
-/* The reference answers as Linux does where hosts differ: macOS refuses a link to a
-   directory before it looks at the new name, and its link() follows a symbolic link. */
-static int ref_link(const char *from, const char *to)
-{
-    int r = linkat(AT_FDCWD, from, AT_FDCWD, to, 0);
-    if (r < 0 && errno == EPERM) {
-        struct stat st;
-        char par[1400];
-        snprintf(par, sizeof par, "%s", to);
-        char *s = strrchr(par, '/');
-        if (s && s != par) *s = 0;
-        if (lstat(to, &st) == 0) errno = EEXIST;
-        else if (errno != ENOENT) return r;                   /* (ENOTDIR, ELOOP, ...: the new name's own) */
-        else if (stat(par, &st) < 0) return r;                /* (errno: why the directory is not there) */
-        else if (!S_ISDIR(st.st_mode)) errno = ENOTDIR;
-        else errno = EPERM;
-    }
-    return r;
-}
+#define BOTH(vcall, rcall) BOTH_(vcall, rcall, 1)
+/* An operation on two names: when more than one thing is wrong with them, which error is
+   reported is the host's choice (Linux looks at both directories first, macOS at the
+   old name).  The vfs answers as Linux does, so only there is the error compared. */
+#ifdef __linux__
+#define BOTH2(vcall, rcall) BOTH_(vcall, rcall, 1)
+#else
+#define BOTH2(vcall, rcall) BOTH_(vcall, rcall, 0)
+#endif
 
 static int touch_parent(char touched[][1400], int *nt, const char *g)
 {
@@ -347,7 +336,7 @@ static void one_step(void)
             break;
         }
         if (climbing_link(g1) && parent_depth(g2) < 2) break;
-        BOTH(vfs_rename(V, g1, g2), rename(h1, h2));
+        BOTH2(vfs_rename(V, g1, g2), rename(h1, h2));
         break;
     }
     case 8: {
@@ -371,9 +360,9 @@ static void one_step(void)
         touch_parent(touched, &nt, g2);
         int m1 = mount_of(g1), m2 = mount_of(g2);
         if (m1 >= 0 && m2 >= 0 && m1 != m2) break;
-        /* (Linux link() does not follow a symbolic link: neither does the vfs) */
+        /* (Linux link() does not follow a symbolic link, neither does the vfs: linkat() for macOS) */
         if (climbing_link(g1) && parent_depth(g2) < 2) break;
-        BOTH(vfs_link(V, g1, g2), ref_link(h1, h2));
+        BOTH2(vfs_link(V, g1, g2), linkat(AT_FDCWD, h1, AT_FDCWD, h2, 0));
         break;
     }
     case 11: {
