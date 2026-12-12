@@ -216,7 +216,9 @@ if ! stage_done pristine; then
             --cd233 "$CD233/English/installdir.Solaris" --license "$LICENSE" --sparc-tools "$BUILD/tools" \
             --log "$PRISTINE/mockinstall-$v.log" --owners "$PRISTINE/owners-$v" $opts > "$BUILD/mockinstall-$v.out"
         chmod -R u+rwX "$PRISTINE/$v"
-        find "$PRISTINE/$v" -newermt "@$SDE" -exec touch -h -d "@$SDE" {} +
+        # (a file of that date to compare with and copy from: "@seconds" is GNU's alone)
+        TZ=UTC touch -t 199904220000.00 "$BUILD/.sde"
+        find "$PRISTINE/$v" -newer "$BUILD/.sde" -exec touch -h -r "$BUILD/.sde" {} +
     done
     mark pristine
     rm -f "$PREFIX/.done-port" "$PREFIX/.done-modules"
