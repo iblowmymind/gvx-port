@@ -1567,7 +1567,7 @@ static int usage(void)
                     "       gvxctl config default | check | show\n"
                     "       gvxctl release list | use ID | remove ID\n"
                     "       gvxctl release add PACKAGE.tar.gz|DIR [--prefix DIR] [--sds yes|no] [--standalone yes|no]\n"
-                    "                          [--license FILE | --no-license] [--path yes|no] [--yes] [--force]\n"
+                    "                          [--license FILE | --no-license] [--yes] [--force]\n"
                     "       gvxctl backup create [NAME] | list | restore NAME\n"
                     "       gvxctl doctor\n"
                     "       gvxctl license FILE\n"

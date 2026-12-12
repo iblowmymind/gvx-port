@@ -35,8 +35,7 @@
 #   --print-version       print the version this build would have, and stop
 #   --jobs N              parallel compile jobs
 #   --force               redo every stage
-#   --prefix DIR, --license FILE, --no-license, --sds yes|no, --standalone yes|no,
-#   --path yes|no, --yes
+#   --prefix DIR, --license FILE, --no-license, --sds yes|no, --standalone yes|no, --yes
 #                         passed on to install.sh (see packaging/install.sh --help)
 set -e
 REPO=$(cd "$(dirname "$0")" && pwd)
@@ -44,7 +43,7 @@ CD21=; CD233=; FORCE=; JOBS=; NOMOD=; NOINSTALL=; PRINTVERSION=; VERSION=; YES=
 IARGS=   # install.sh's options (paths with spaces are not supported here)
 while [ $# -gt 0 ]; do
     case "$1" in
-    --prefix|--license|--sds|--standalone|--path) IARGS="$IARGS $1 $2"; shift ;;
+    --prefix|--license|--sds|--standalone) IARGS="$IARGS $1 $2"; shift ;;
     --no-license) IARGS="$IARGS $1" ;;
     --yes|-y) IARGS="$IARGS --yes"; YES=1 ;;
     --cd21) CD21=$2; shift ;;

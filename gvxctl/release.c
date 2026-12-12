@@ -4,7 +4,7 @@
  *
  *   gvxctl release list
  *   gvxctl release add PACKAGE.tar.gz|DIR [--prefix DIR] [--sds yes|no] [--standalone yes|no]
- *                      [--license FILE | --no-license] [--path yes|no] [--yes] [--force]
+ *                      [--license FILE | --no-license] [--yes] [--force]
  *   gvxctl release use ID
  *   gvxctl release remove ID
  *   gvxctl backup create [NAME] | list | restore NAME
@@ -528,7 +528,7 @@ int gvx_release_verify(const char *dir, const char *scratch, char *id, size_t id
 }
 
 /* ------------------------------------------------------------------ release add */
-struct addopts { const char *prefix, *license; int sds, standalone, nolicense, yes, force, path; };
+struct addopts { const char *prefix, *license; int sds, standalone, nolicense, yes, force; };
 
 static int ask_yesno(const char *q, int def, int yes)
 {
@@ -655,49 +655,7 @@ static int make_install(const char *home, const struct addopts *o, const char *i
     return 0;
 }
 
-/* The file the user's login shell reads at login, where PATH is set: zsh's .zprofile in
-   $ZDOTDIR (asked of zsh itself, which may set it in .zshenv) or the home directory; for
-   bash the first of .bash_profile, .bash_login and .profile that exists; .profile for the
-   other Bourne shells.  0 for a shell with another syntax (fish, csh): its user is told the
-   line and adds it. */
-static int login_profile(const char *h, char *out, size_t n)
-{
-    const char *sh = getenv("SHELL");
-    const char *b = sh && *sh ? (strrchr(sh, '/') ? strrchr(sh, '/') + 1 : sh) : "";
-    if (!h || !*h) h = ".";
-#ifdef __APPLE__
-    if (!*b) b = "zsh";
-#endif
-    if (!strcmp(b, "zsh")) {
-        char dir[PMAX] = "";
-        const char *z = getenv("ZDOTDIR");
-        if (z && *z) snprintf(dir, sizeof dir, "%s", z);
-        else if (sh && *sh == '/' && !strchr(sh, '\'')) {
-            char cmd[PMAX + 80];
-            snprintf(cmd, sizeof cmd, "'%s' -c 'print -r -- \"${ZDOTDIR:-}\"' 2>/dev/null </dev/null", sh);
-            FILE *f = popen(cmd, "r");
-            if (f) {
-                if (!fgets(dir, sizeof dir, f)) dir[0] = 0;
-                pclose(f);
-                dir[strcspn(dir, "\n")] = 0;
-            }
-        }
-        snprintf(out, n, "%s/.zprofile", dir[0] == '/' ? dir : h);
-        return 1;
-    }
-    if (!strcmp(b, "bash")) {
-        static const char *const cand[] = {".bash_profile", ".bash_login", ".profile"};
-        for (int i = 0; i < 3; i++) {
-            snprintf(out, n, "%s/%s", h, cand[i]);
-            if (exists(out)) return 1;
-        }
-        return 1;
-    }
-    snprintf(out, n, "%s/.profile", h);
-    return !*b || !strcmp(b, "sh") || !strcmp(b, "dash") || !strcmp(b, "ksh") || !strcmp(b, "ash") || !strcmp(b, "mksh");
-}
-
-static void offer_path(const char *home, const struct addopts *o)
+static void offer_path(const char *home)
 {
     char bin[PMAX];
     snprintf(bin, sizeof bin, "%s/bin", home);
@@ -706,28 +664,14 @@ static void offer_path(const char *home, const struct addopts *o)
     snprintf(look, sizeof look, ":%s:", bin);
     char cur[8192];
     snprintf(cur, sizeof cur, ":%s:", path ? path : "");
-    if (strstr(cur, look)) { msg("start GlobalView with: startgvx"); return; }
-    const char *h = getenv("HOME");
-    char line[PMAX + 64], rc[PMAX];
-    snprintf(line, sizeof line, "export PATH=\"%s:$PATH\"", bin);
-    int known = login_profile(h, rc, sizeof rc);
-    const char *prof = rc;
-    int add = o->path >= 0 ? o->path : ask_yesno("Add the GlobalView commands to PATH in your profile?", 1, o->yes) && !o->yes && isatty(0);
-    if (add && h && known) {
-        size_t n = 0;
-        char *t = slurp(rc, &n);
-        int there = t && strstr(t, line);
-        free(t);
-        FILE *f = there ? NULL : fopen(rc, "a");
-        if (f) { fprintf(f, "%s\n", line); fclose(f); }
-        msg("%s %s; in a new terminal start GlobalView with: startgvx", there ? "PATH is set in" : "added the PATH line to", rc);
-    } else
-        msg("start GlobalView with %s/startgvx, or put this line in your %s:\n  %s", bin, known ? prof : "shell's startup file (in its own syntax)", line);
+    if (strstr(cur, look)) { msg("Installation complete. Start GlobalView with \"startgvx\"."); return; }
+    msg("Installation complete. You can add the directory containing the GlobalView commands to your PATH:\n"
+        "export PATH=\"$PATH:%s\"\nand start GlobalView with \"startgvx\".", bin);
 }
 
 static int release_add(int argc, char **argv, const char *own_home)
 {
-    struct addopts o = {.sds = -1, .standalone = -1, .path = -1};
+    struct addopts o = {.sds = -1, .standalone = -1};
     const char *src = NULL;
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i];
@@ -737,11 +681,10 @@ static int release_add(int argc, char **argv, const char *own_home)
         else if (!strcmp(a, "--no-license")) o.nolicense = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) o.yes = 1;
         else if (!strcmp(a, "--force")) o.force = 1;
-        else if ((!strcmp(a, "--sds") || !strcmp(a, "--standalone") || !strcmp(a, "--path")) && i + 1 < argc) {
+        else if ((!strcmp(a, "--sds") || !strcmp(a, "--standalone")) && i + 1 < argc) {
             if ((yn = parse_yesno(argv[i + 1])) < 0) return err("%s %s: yes or no", a, argv[i + 1]);
             if (!strcmp(a, "--sds")) o.sds = yn;
-            else if (!strcmp(a, "--standalone")) o.standalone = yn;
-            else o.path = yn;
+            else o.standalone = yn;
             i++;
         } else if (a[0] == '-') return err("release add: unknown option %s", a);
         else if (!src) src = a;
@@ -870,7 +813,7 @@ static int release_add(int argc, char **argv, const char *own_home)
         static const char *const need[] = {"xdpyinfo", "xprop", "xmodmap", NULL};
         for (int i = 0; need[i]; i++)
             if (!on_path(need[i])) msg("warning: %s is not installed! use gvxctl doctor", need[i]);
-        offer_path(home, &o);
+        offer_path(home);
     } else {
         if (o.license && install_license(home, o.license)) return 1;
         if (strcmp(cur, id)) msg("the current release is still %s (gvxctl release use %s switches)", *cur ? cur : "none", id);

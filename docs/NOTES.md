@@ -397,7 +397,7 @@ native twin; every file matches `release.sha256` and no other file is there), ma
 read-only and renames it into place.  The first release added makes the install
 (`--prefix`, else `GVX_HOME`, else `~/GlobalView`): `config/gvx-port.toml` with the answers
 (`--sds`, `--standalone`), the license (`--license FILE`, `--no-license`), the directories,
-`bin/gvxctl` and `bin/startgvx`, and the PATH line (`--path yes|no`).  A release for another
+`bin/gvxctl` and `bin/startgvx`; it prints the PATH line and edits no shell profile.  A release for another
 platform, or one that fails the check, is not added.  `release use ID` points
 `releases/current` at another release (a new link renamed over the old one); that is the
 whole upgrade, and the stale-shadow rule of the VFS (a copy made from a program of the

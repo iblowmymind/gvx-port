@@ -193,7 +193,7 @@ TEST(add_use_remove)
     make_release(dp, "3.0-test", "solaris-sparc", "other\n");
     unsetenv("GVX_HOME");
     /* the first release makes the install */
-    REQUIRE(release(NULL, 12, "add", d1, "--prefix", home, "--yes", "--sds", "yes", "--standalone", "no", "--path", "no",
+    REQUIRE(release(NULL, 10, "add", d1, "--prefix", home, "--yes", "--sds", "yes", "--standalone", "no",
                     "--no-license") == 0);
     snprintf(p, sizeof p, "%s/config/gvx-port.toml", home);
     struct gvx_cfg c;

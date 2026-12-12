@@ -13,7 +13,6 @@
 #   --sds yes|no          Shared Document Services (Clearinghouse, mail, print and file
 #                         services for the XNS network)                          [default no]
 #   --standalone yes|no   standalone workstation: no XNS network                [default no]
-#   --path yes|no         add the install's bin/ to PATH in your shell profile
 #   --force               install the release again if it is there already
 #   --yes                 do not ask; use the defaults for anything not given
 set -e

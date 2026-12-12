@@ -127,11 +127,11 @@ jobs:
           d=$(mktemp -d /tmp/gvx.XXXXXX)     # (short: the session's sockets live below it, and macOS's $TMPDIR is long)
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum -c ./*.sha256; else shasum -a 256 -c ./*.sha256; fi)
           tar xzf "$PACKAGE" -C "$d"
-          "$d"/gvx-port-*/install.sh --yes --no-license --sds yes --path no --prefix "$d/inst"
+          "$d"/gvx-port-*/install.sh --yes --no-license --sds yes --prefix "$d/inst"
           grep -q '^sds = true' "$d/inst/config/gvx-port.toml"
           "$d/inst/bin/gvxctl" doctor
           # the package itself, without unpacking it first
-          "$d/inst/bin/gvxctl" release add "$PACKAGE" --yes --no-license --sds no --path no --prefix "$d/inst2"
+          "$d/inst/bin/gvxctl" release add "$PACKAGE" --yes --no-license --sds no --prefix "$d/inst2"
           grep -q '^sds = false' "$d/inst2/config/gvx-port.toml"
           "$d/inst2/bin/gvxctl" doctor
           # the same release again: nothing to do; data/ is never touched
