@@ -23,6 +23,7 @@ compiler is needed:
 ```sh
 tar xzf gvx-port-<version>-<platform>.tar.gz
 cd gvx-port-<version>-<platform>
+xattr -cr .      # On macOS
 ./install.sh
 ```
 
