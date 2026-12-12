@@ -230,7 +230,7 @@ fi
 STAGE=$PREFIX/stage
 if ! port_done; then
     if stage_done port; then say "The translator or runtime changed, rebuilding the native code"
-    else say "Translating GVX GVXPackage and utilities"; fi
+    else say "Translating GVXPackage and GVX binaries"; fi
     mkdir -p "$STAGE/native" "$STAGE/port-services/bin" "$STAGE/port-services/lib" "$STAGE/native-cache/modules"
     for v in nosds sds; do
         $GVXT port --root "$PRISTINE/$v" --native "$STAGE/native" --build "$BUILD/port" | grep -v '^== ' || true
