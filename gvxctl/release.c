@@ -821,7 +821,7 @@ static int release_add(int argc, char **argv, const char *own_home)
             }
         }
         snprintf(p, sizeof p, "%s/data/license.dat", home);
-        if (!exists(p)) msg("no license installed, GlobalView runs on a 6-day grace period (use gvxctl license FILE later to install it)");
+        if (!exists(p)) msg("no license installed, GlobalView will run on a 6-day grace period (use gvxctl license FILE later to install it)");
         static const char *const need[] = {"xdpyinfo", "xprop", "xmodmap", NULL};
         for (int i = 0; need[i]; i++)
             if (!on_path(need[i])) msg("warning: %s is not installed! use gvxctl doctor", need[i]);
