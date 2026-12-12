@@ -171,5 +171,7 @@ jobs:
           [ "$n" -eq 4 ] || { echo "$n packages, not 4"; exit 1; }
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
-              --notes "Xerox GlobalView for X 2.1 + 2.3.3, translated into native code. Download the package for your computer, extract it and run ./install.sh (it asks for your license file, whether to install Shared Document Services and whether this is a standalone workstation), then start GlobalView with startgvx. The first start installs the applications into the GlobalView file system (a few minutes)."
+              --generate-notes --notes "# Xerox GlobalView for X 2.3.3
+
+          Download the package for your computer, extract it and run \`./install.sh\`, and follow the instructions."
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber out/*/*.tar.gz out/*/*.tar.gz.sha256
