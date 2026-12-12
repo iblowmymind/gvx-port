@@ -159,17 +159,20 @@ static int mount_prefix(struct vfs *v, const char *g)
 static int is_union(int kind) { return kind == VFS_UNION || kind == VFS_VOLATILE; }
 
 /* ------------------------------------------------------------------ on-disk names */
+static int name_listed(const char *dir, const char *name)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *de;
+    int hit = 0;
+    while (!hit && (de = readdir(d))) hit = !strcmp(de->d_name, name);
+    closedir(d);
+    return hit;
+}
+
 static int truename_is(struct vfs *v, const char *dir, const char *name)
 {
-    if (v->cf == CF_EMULATE) {
-        DIR *d = opendir(dir);
-        if (!d) return 0;
-        struct dirent *de;
-        int hit = 0;
-        while (!hit && (de = readdir(d))) hit = !strcmp(de->d_name, name);
-        closedir(d);
-        return hit;
-    }
+    if (v->cf == CF_EMULATE) return name_listed(dir, name);
 #ifdef __APPLE__
     if (v->cf == CF_NATIVE) {
         char p[PMAX];
@@ -177,7 +180,10 @@ static int truename_is(struct vfs *v, const char *dir, const char *name)
         struct attrlist al = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_NAME};
         struct { uint32_t len; attrreference_t ref; char buf[1024]; } __attribute__((packed)) r;
         if (getattrlist(p, &al, &r, sizeof r, FSOPT_NOFOLLOW) < 0) return 0;
-        return !strcmp((char *)&r.ref + r.ref.attr_dataoffset, name);
+        if (!strcmp((char *)&r.ref + r.ref.attr_dataoffset, name)) return 1;
+        /* (of a file with several hard links this can be another link's name: the
+           directory says which names it has) */
+        return name_listed(dir, name);
     }
 #endif
     (void)dir; (void)name;

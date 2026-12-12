@@ -53,7 +53,13 @@ jobs:
             sudo apt-get install -yq clang libarchive-tools x11-utils x11-xserver-utils libx11-dev libxau-dev ccache
           else
             # XQuartz's X11 libraries (in /opt/X11, where users have them), not Homebrew's
-            brew install pkg-config ccache
+            command -v pkg-config >/dev/null || brew install pkg-config
+            # ccache as its project publishes it (one binary for both architectures):
+            # Homebrew has no bottles for Intel any more and would build it, LLVM and Rust included
+            curl -fsSL -o /tmp/ccache.tgz https://github.com/ccache/ccache/releases/download/v4.12.1/ccache-4.12.1-darwin.tar.gz
+            echo "4cc7353ecfb53102512c1affc09fd52600421c66b8abaeb071a3babd3bf8f530  /tmp/ccache.tgz" | shasum -a 256 -c -
+            mkdir -p "$HOME/ccache-bin" && tar -xzf /tmp/ccache.tgz -C "$HOME/ccache-bin" --strip-components 1
+            echo "$HOME/ccache-bin" >> "$GITHUB_PATH"
             brew install --cask xquartz
             echo /opt/X11/bin >> "$GITHUB_PATH"
             echo PKG_CONFIG_PATH=/opt/X11/lib/pkgconfig >> "$GITHUB_ENV"
