@@ -601,9 +601,13 @@ TEST(reserved_name_escaping)
     fx_write(fxp(&F, "esc/Abc"), "1");
     fx_write(fxp(&F, "esc/abc"), "2");
     fx_write(fxp(&F, "esc/.wh.x"), "3");
-    CHECK_EQ(vfs_disk_escape_tree(fxp(&F, "esc")), 2);
+    /* (where the host folds case itself, as macOS does by default, the two names above
+       are one file: there is nothing to tell apart, and only the reserved name is escaped) */
+    int folds = host_exists("esc/ABC");
+    CHECK_EQ(vfs_disk_escape_tree(fxp(&F, "esc")), folds ? 1 : 2);
     CHECK(host_exists("esc/Abc"));
-    CHECK(!host_exists("esc/abc"));
+    if (!folds) CHECK(!host_exists("esc/abc"));
+    CHECK(!host_exists("esc/.wh.x"));
     char out[64];
     CHECK(vfs_name_decode(".gvx~616263", out, sizeof out));
     CHECK_STREQ(out, "abc");
