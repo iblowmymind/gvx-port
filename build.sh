@@ -64,6 +64,9 @@ done
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { printf 'build.sh: %s\n' "$*" >&2; exit 1; }
+# seconds since the epoch, with a fraction where perl is there to give one
+now() { perl -MTime::HiRes=time -e 'printf "%.1f\n", time' 2>/dev/null || date +%s; }
+T0=$(now)
 OS=$(uname -s); ARCH=$(uname -m)
 echo "Starting gvx-port build for $OS $ARCH"
 
@@ -395,6 +398,7 @@ else
 fi
 
 # ------------------------------------------------------------------ install
+say "Build complete (took $(echo "$(now) $T0" | awk '{printf "%.1f", $1 - $2}') seconds)"
 if [ -n "$NOINSTALL" ]; then
     echo "Not installed (--no-install).  To install: $DIST/install.sh"
     exit 0
