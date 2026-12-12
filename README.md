@@ -181,17 +181,10 @@ The default keyboard mapping is for a US English keyboard.
 | Keypad Enter | SKIP/NEXT |
 | Pause | ESC (for VT) |
 
-## Documentation
-
-See [docs/NOTES.md](docs/NOTES.md) for engineering notes about the translator
-(`translator/`), the Solaris/PCR runtime, the XNS STREAMS host, the X proxy, printing, the
-install layout (read-only releases seen through `libgvxvfs`, `gvxctl`, virtual
-credentials), releases, upgrades and backups, the tests and the macOS port.
-
 ## Changelog
 
-- **v0.1.0 (12/12/2026)**
-Initial release after the complete rewrite, releases are now immutable
+**v0.1.0 (12/12/2026)**
+- Initial release after the complete rewrite, releases are now immutable
 
 ## License
 
