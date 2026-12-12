@@ -1,5 +1,5 @@
 # CI: every push and pull request.  The full build (build.sh --no-install) and the unit
-# tests on Linux x86-64, macOS arm64 and macOS x86-64; on Linux also a first boot of the
+# tests on Linux x86-64, Linux arm64, macOS arm64 and macOS x86-64; on Linux also a first boot of the
 # release with GVX_CACHE_STRICT=1 (no translation at run time) up to the logon sheet.
 #
 # Caches: the GlobalView CD images (key: their pinned sha256 list), and ccache per OS and
@@ -25,6 +25,8 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
           - runner: macos-15
             platform: macos-arm64
           - runner: macos-15-intel
