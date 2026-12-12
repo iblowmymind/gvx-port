@@ -93,9 +93,12 @@ jobs:
             --cd21 media/600E68551_GVX_Ver_2.1_SDS_Ver_14.0.iso.gz --cd233 media/GVX_2.3.3_19990422.iso.gz
 
       - name: Strict-cache boot (the release boots with no translation at run time)
-        if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -yq xvfb xdotool twm xfonts-75dpi xfonts-100dpi
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -yq xvfb xdotool twm xfonts-75dpi xfonts-100dpi
+          fi
+          # (macOS: XQuartz's own Xvfb, in /opt/X11/bin; the test looks for the
+          # logon sheet with xwininfo there)
           Xvfb :5 -screen 0 1600x1200x24 -nolisten tcp &
           export DISPLAY=:5 GVX_HOME="$RUNNER_TEMP/gvx" GVX_CACHE_STRICT=1 GVX_TEST_WORK="$RUNNER_TEMP/session"
           until xdpyinfo >/dev/null 2>&1; do sleep 1; done

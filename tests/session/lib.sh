@@ -29,7 +29,17 @@ wait_for() {
     say "$_wf_what"
 }
 
-window() { xdotool search --onlyvisible --name "$1" 2>/dev/null | head -n 1; }
+# window NAME: the id of a visible window whose name contains NAME (with xwininfo where
+# there is no xdotool, as on macOS: enough to wait for a window, not to click in one)
+window() {
+    if command -v xdotool >/dev/null 2>&1; then
+        xdotool search --onlyvisible --name "$1" 2>/dev/null | head -n 1
+        return
+    fi
+    for _w in $(xwininfo -root -tree 2>/dev/null | grep -F "\"$1" | awk '{print $1}'); do
+        xwininfo -id "$_w" 2>/dev/null | grep -q 'Map State: IsViewable' && { echo "$_w"; return; }
+    done
+}
 has_window() { [ -n "$(window "$1")" ]; }
 
 # click WINDOW X Y: a click at X,Y inside WINDOW (GlobalView acts on button release)

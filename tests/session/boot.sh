@@ -6,7 +6,7 @@
 #   second  an install that booted before: no application is loaded again
 # The session is left running for logon.sh; stop it with stop.sh.
 . "$(dirname "$0")/lib.sh"
-need xdotool
+command -v xdotool >/dev/null 2>&1 || need xwininfo
 kind=${1:?usage: boot.sh first|second}
 log=$GVX_HOME/logs/install.log
 loaded() { _n=$(grep -c 'copied into loader' "$log" 2>/dev/null); echo "${_n:-0}"; }
