@@ -124,7 +124,7 @@ jobs:
 
       - name: Test-install the package
         run: |
-          d=$(mktemp -d)
+          d=$(mktemp -d /tmp/gvx.XXXXXX)     # (short: the session's sockets live below it, and macOS's $TMPDIR is long)
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum -c ./*.sha256; else shasum -a 256 -c ./*.sha256; fi)
           tar xzf "$PACKAGE" -C "$d"
           "$d"/gvx-port-*/install.sh --yes --no-license --sds yes --path no --prefix "$d/inst"
