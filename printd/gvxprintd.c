@@ -235,12 +235,12 @@ static void desktop(char *buf, size_t n)
 {
     const char *home = getenv("HOME");
     if (!home || !*home) home = ".";
+    snprintf(buf, n, "%s/Desktop", home);
+#ifndef __APPLE__
     char cfg[PATH_MAX], line[PATH_MAX];
     const char *xch = getenv("XDG_CONFIG_HOME");
     if (xch && *xch) snprintf(cfg, sizeof cfg, "%s/user-dirs.dirs", xch);
     else snprintf(cfg, sizeof cfg, "%s/.config/user-dirs.dirs", home);
-    snprintf(buf, n, "%s/Desktop", home);
-#ifndef __APPLE__
     FILE *f = fopen(cfg, "r");
     while (f && fgets(line, sizeof line, f)) {
         if (strncmp(line, "XDG_DESKTOP_DIR=", 16)) continue;

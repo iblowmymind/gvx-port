@@ -469,6 +469,9 @@ int gvx_r_mknodat(int dirfd, const char *p, mode_t m, dev_t d)
     errno = EPERM;      /* (no devices in the guest's view) */
     return -1;
 host:
+#ifdef __APPLE__
+    if (dirfd == AT_FDCWD) return mknod(p, m, d);   /* (mknodat: macOS 13 and later only) */
+#endif
     return mknodat(dirfd, p, m, d);
 }
 

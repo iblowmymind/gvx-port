@@ -22,6 +22,7 @@ static uint8_t gmap[WINDOW >> 12], gprot[WINDOW >> 12];
 static char tmpdir[256];
 
 uint32_t rt_hps = 4096, rt_gps = 8192;
+uint32_t rt_lockmap[1u << 21];      /* cpu.h: the lock bitmap the guest-memory stores consult on arm64 */
 unsigned rt_trace;
 void rt_log(const char *fmt, ...)
 {

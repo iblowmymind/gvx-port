@@ -61,10 +61,13 @@ $(OUT)/gvsh/dash/gen/%.o: $(GVSH_GEN)/%.c $(DASH_GENH) gvsh/dash-config.h vfs/re
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(DASH_FLAGS) -c -o $@ $<
 
+# (on macOS toybox's portability.c defines a mknodat of its own, which redirect.h would turn
+# into a second gvx_r_mknodat: there it gets a name nothing calls)
 TOYBOX_DEPS := $(wildcard $(TOYBOX_DIR)/lib/*.h) $(TOYBOX_DIR)/toys.h vfs/redirect.h $(wildcard gvsh/toybox-gen/generated/*.h)
 $(TOYBOX_PLAIN:%.c=$(OUT)/gvsh/toybox/%.o): $(OUT)/gvsh/toybox/%.o: $(TOYBOX_DIR)/%.c $(TOYBOX_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(TOYBOX_FLAGS) $(if $(filter main.c,$*.c),-Dmain=gvsh_toybox_main) -c -o $@ $<
+	$(CC) $(CFLAGS) $(TOYBOX_FLAGS) $(if $(filter main.c,$*.c),-Dmain=gvsh_toybox_main) \
+	    $(if $(filter lib/portability.c,$*.c),-Dgvx_r_mknodat=gvsh_toybox_own_mknodat) -c -o $@ $<
 $(TOYBOX_PATCHED:%.c=$(OUT)/gvsh/patched/%.c): $(OUT)/gvsh/patched/%.c: $(TOYBOX_DIR)/%.c gvsh/patches/%.c.sed
 	@mkdir -p $(dir $@)
 	sed -f gvsh/patches/$*.c.sed $< > $@.tmp
