@@ -20,10 +20,10 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 case " $* " in *" -h "*|*" --help "*) sed -n '2,/^set -e/p' "$0" | sed 's/^# \{0,1\}//; /^set -e/d'; exit 0 ;; esac
 for r in "$HERE"/release/*/manifest.json; do
-    [ -f "$r" ] || { echo "install.sh: no release in $HERE/release (extract the whole package)" >&2; exit 1; }
+    [ -f "$r" ] || { echo "install.sh: no release in $HERE/release (are you sure you extracted properly?)" >&2; exit 1; }
     REL=$(dirname "$r")
 done
-[ "$(id -u)" != 0 ] || { echo "install.sh: install GlobalView as the user who runs it, not as root" >&2; exit 1; }
+[ "$(id -u)" != 0 ] || { echo "install.sh: do not run as root!" >&2; exit 1; }
 "$REL/port-services/bin/gvxctl" release add "$HERE" "$@"
 # an existing install: the release just added becomes the current one
 PREFIX=${GVX_HOME:-$HOME/GlobalView}
