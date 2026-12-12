@@ -1,9 +1,9 @@
 # Releases: a tag vMAJOR.MINOR.PATCH (equal to v$(cat VERSION)) builds GlobalView for X on
-# Linux x86-64, macOS arm64 and macOS x86-64 (build.sh --no-install), runs the unit tests,
-# packages each as gvx-port-<version>-<platform>.tar.gz (install.sh, README.md and
+# Linux x86-64, Linux arm64, macOS arm64 and macOS x86-64 (build.sh --no-install), runs the
+# unit tests, packages each as gvx-port-<version>-<platform>.tar.gz (install.sh, README.md and
 # release/<id>) with its .sha256, installs each package into a temporary directory with
 # install.sh and checks the install with "gvxctl doctor", then publishes a GitHub release
-# named after the tag with the three packages.
+# named after the tag with the four packages.
 #
 # Built without a license: none is ever part of a package.  The NS volume is not part of it
 # either: GlobalView creates it on the user's machine the first time it starts and installs
@@ -35,6 +35,8 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
           - runner: macos-15
             platform: macos-arm64
           - runner: macos-15-intel
@@ -160,7 +162,7 @@ jobs:
         run: |
           ls -R out
           n=$(ls out/*/*.tar.gz | wc -l)
-          [ "$n" -eq 3 ] || { echo "$n packages, not 3"; exit 1; }
+          [ "$n" -eq 4 ] || { echo "$n packages, not 4"; exit 1; }
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
               --notes "Xerox GlobalView for X 2.1 + 2.3.3, translated into native code. Download the package for your computer, extract it and run ./install.sh (it asks for your license file, whether to install Shared Document Services and whether this is a standalone workstation), then start GlobalView with startgvx. The first start installs the applications into the GlobalView file system (a few minutes)."

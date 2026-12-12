@@ -636,7 +636,7 @@ static void gen_files(struct vfs *v)
     snprintf(b, sizeof b,
              "#!/bin/sh\n"
              "# xnsup (GENERATED DYNAMICALLY, CHANGES HERE WILL BE OVERWRITTEN! See gvx-port.toml)\n"
-             "# the XNS services itself (%s%s); what it runs:\n"
+             "# gvxctl starts the XNS services itself (%s%s); what it runs:\n"
              "#   /opt/XSoft/Comm/bin/xnsstart %s0 -d /dev/le\n"
              "#   /opt/XSoft/Comm/bin/tihelper \"default domain\" \"%s\" \"default organization\" \"%s\" "
              "\"courier server dir0\" /scsx/bs5800/bin \"courier server dir1\" /opt/XSoft/Comm/bin "
