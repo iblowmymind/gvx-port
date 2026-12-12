@@ -260,6 +260,26 @@ static void copy_view(const char *g)
         res = vr_; \
     } while (0)
 
+/* The reference answers as Linux does where hosts differ: macOS refuses a link to a
+   directory before it looks at the new name, and its link() follows a symbolic link. */
+static int ref_link(const char *from, const char *to)
+{
+    int r = linkat(AT_FDCWD, from, AT_FDCWD, to, 0);
+    if (r < 0 && errno == EPERM) {
+        struct stat st;
+        char par[1400];
+        snprintf(par, sizeof par, "%s", to);
+        char *s = strrchr(par, '/');
+        if (s && s != par) *s = 0;
+        if (lstat(to, &st) == 0) errno = EEXIST;
+        else if (errno != ENOENT) return r;                   /* (ENOTDIR, ELOOP, ...: the new name's own) */
+        else if (stat(par, &st) < 0) return r;                /* (errno: why the directory is not there) */
+        else if (!S_ISDIR(st.st_mode)) errno = ENOTDIR;
+        else errno = EPERM;
+    }
+    return r;
+}
+
 static int touch_parent(char touched[][1400], int *nt, const char *g)
 {
     char p[1400];
@@ -353,7 +373,7 @@ static void one_step(void)
         if (m1 >= 0 && m2 >= 0 && m1 != m2) break;
         /* (Linux link() does not follow a symbolic link: neither does the vfs) */
         if (climbing_link(g1) && parent_depth(g2) < 2) break;
-        BOTH(vfs_link(V, g1, g2), link(h1, h2));
+        BOTH(vfs_link(V, g1, g2), ref_link(h1, h2));
         break;
     }
     case 11: {
