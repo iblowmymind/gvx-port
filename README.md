@@ -58,8 +58,9 @@ git clone https://github.com/iblowmymind/gvx-port && cd gvx-port
 4. runs `build/install.sh`, which asks the questions above (`--no-install` stops before
    this; the `install.sh` options can be given to `build.sh`).
 
-Running it again rebuilds only what changed in the sources and gives the build the next
-build number.  The version is in the `VERSION` file.
+Running it again rebuilds only what changed in the sources.  The version is in the
+`VERSION` file; a build from a git checkout with uncommitted changes is version
+`X.Y.Z+dirty`.
 
 ## Updating, releases and backups
 
