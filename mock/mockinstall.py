@@ -37,6 +37,22 @@ GIDS = {'root': 0, 'other': 1, 'bin': 2, 'sys': 3, 'staff': 10, 'xwssysg': 26784
 XSOFTDIR, GVXDIR, XNSDIR, SDSDIR = 'XSoft', 'GVX', 'Comm', 'SDS'
 
 
+def vfs_escape(name):
+    return '.gvx~' + name.encode('latin-1').hex()
+
+
+def vfs_decode(name):
+    if not name.startswith('.gvx~'):
+        return name
+    h = name[5:]
+    if not h or len(h) % 2:
+        return name
+    try:
+        return bytes.fromhex(h).decode('latin-1')
+    except ValueError:
+        return name
+
+
 class Installer:
     def __init__(self, root, sparc_tools, uname_r, log, owners=None):
         self.root = os.path.abspath(root)
@@ -126,7 +142,10 @@ class Installer:
         rp = os.path.realpath(hp)
         if rp != self.root and not rp.startswith(self.root + '/'):
             return
-        self.owners.write(f'/{os.path.relpath(rp, self.root) if rp != self.root else ""} {uid} {gid}\n')
+        rel = os.path.relpath(rp, self.root) if rp != self.root else ''
+        if rel:
+            rel = '/'.join(vfs_decode(c) for c in rel.split('/'))
+        self.owners.write(f'/{rel} {uid} {gid}\n')
 
     def chmod(self, p, mode):
         os.chmod(self.H(p), int(str(mode), 8))
@@ -135,13 +154,14 @@ class Installer:
         os.makedirs(self.H(p), exist_ok=True)
 
     def cp_p(self, src, dst_dir):
-        dst = os.path.join(self.H(dst_dir), os.path.basename(src))
+        base = os.path.basename(src)
         # a name that lost its place to one differing only in case (mock/isofix.py)
-        alt = os.path.join(os.path.dirname(src), '.gvx-case')
-        if os.path.isdir(alt) and os.path.basename(src) in os.listdir(alt):
-            src = os.path.join(alt, os.path.basename(src))
-            os.makedirs(os.path.join(self.H(dst_dir), '.gvx-case'), exist_ok=True)
-            dst = os.path.join(self.H(dst_dir), '.gvx-case', os.path.basename(src))
+        esc = os.path.join(os.path.dirname(src), vfs_escape(base))
+        if not base.startswith('.gvx~') and os.path.lexists(esc):
+            src = esc
+            dst = os.path.join(self.H(dst_dir), vfs_escape(base))
+        else:
+            dst = os.path.join(self.H(dst_dir), base)
         if os.path.isdir(src):
             shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
         else:
@@ -638,12 +658,12 @@ class Installer:
             if pre != 'BLANK':
                 self.run_script(pre, package)
             src = os.path.join(self.installdir, package, applname)
-            if not os.path.exists(src):
+            esc = os.path.join(self.installdir, package, vfs_escape(applname))
+            if not os.path.exists(src) and not os.path.exists(esc):
                 raise SystemExit(f'installdriver: source missing {src}')
             self.mkdir_p(where)
             dst = self.cp_p(src, where)
-            # (a name that lost its place to one differing only in case is in .gvx-case)
-            fp = where + ('/.gvx-case/' if os.path.basename(os.path.dirname(dst)) == '.gvx-case' else '/') + applname
+            fp = where + '/' + os.path.basename(dst)
             self.chown(fp, owner, group)
             self.chmod(fp, access)
             n += 1

@@ -4,9 +4,10 @@
 Two things the extractor (bsdtar, 7z) cannot give on its own:
 
 - Names that differ only in case (scsx/StopService and scsx/stopservice, scsx/.Profile
-  and scsx/.profile): on a case-insensitive file system (macOS) only one of them
-  survives, under one name with the other's data.  The name that sorts last keeps its
-  place; the others are written to .gvx-case/NAME beside it (the runtime looks there).
+  and scsx/.profile): on a case-insensitive file system (macOS) or with an extractor
+  that drops case collisions, only one of them survives.  The name that sorts first in
+  byte order keeps its place; the others are written as .gvx~<hex> beside it (the VFS
+  escaping that gvxidx and the runtime decode).
 - Recording dates with a time zone offset (the 2.3.3 CD: -7 h).  The File Service
   verifiers (fixval) cover the modification time, and they match the time a Solaris
   system showed for these files, which is the extracted one moved by the offset once
@@ -76,16 +77,16 @@ def walk(f, lba, size, rel, top, seen):
             continue
         g = groups[name.lower()]
         if len(g) > 1 and not all(x[0] in have for x in g):
-            keep = max(g, key=lambda x: x[0])
+            keep = min(g, key=lambda x: x[0])
             if e is keep:
                 for x in g:
                     if x[0] in have and x[0] != name:
                         os.rename(os.path.join(d, x[0]), p + '.gvx-tmp')
                         os.rename(p + '.gvx-tmp', p)
             else:
-                mode = os.stat(p).st_mode & 0o7777 if os.path.exists(p) else 0o644
-                os.makedirs(os.path.join(d, '.gvx-case'), exist_ok=True)
-                p = os.path.join(d, '.gvx-case', name)
+                ref = next((os.path.join(d, x[0]) for x in g if os.path.exists(os.path.join(d, x[0]))), None)
+                mode = os.stat(ref).st_mode & 0o7777 if ref else 0o644
+                p = os.path.join(d, '.gvx~' + name.encode('latin-1').hex())
             f.seek(ext * 2048)
             data = f.read(sz)
             if len(data) != sz:

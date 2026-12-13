@@ -170,7 +170,7 @@ media() {   # var name bitsavers-file dir -> sets var to the extracted CD direct
     eval "src=\${$1}"
     dir=$MEDIA/$4
     if [ -n "$src" ] && [ -d "$src" ]; then eval "$1=\$(cd \"\$src\" && pwd)"; return; fi
-    if [ -f "$dir/.extracted" ] && [ -z "$FORCE" ]; then eval "$1=\$dir"; return; fi
+    if [ -f "$dir/.extracted" ] && [ -z "$FORCE" ] && [ -z "$(find "$dir" -name .gvx-case 2>/dev/null | head -n 1)" ]; then eval "$1=\$dir"; return; fi
     if [ -z "$src" ]; then fetch "$2" "$3"; src=$MEDIA/$3; fi
     verify_media "$src"
     iso=$src
