@@ -574,6 +574,11 @@ tempnam, libthread and dl stubs) and a translator fix: a function address built 
 `sethi` in a branch's delay slot (`be,a L ; sethi %hi(F),%o2`, `or %o2,%lo(F),%o2` at L)
 was never seen, so the callback F had no translated entry.  The reader asks the X server
 for 75-dpi bitmap fonts (Debian: xfonts-75dpi; XQuartz has them).
+Since 0.1.0 (1440928: guest programs run through gvsh, no host C shell) the button did
+nothing: /online/online and /nal/nal are `#!/bin/csh` scripts, so the exec failed with
+ENOENT.  overlay/port-root carries Bourne shell versions of both (same steps: LANG=C,
+KRSM_PATHS and PATH set to the library, krsm with the arguments); tests/unit/test_gvsh.c runs
+them with a stand-in krsm.
 
 ## Logon crash in the restack; descriptors passed between processes (Dec 12, issue #35)
 "*** Uncaught error: VM.AddressFault" right after logon (SIGSEGV at 0x40 in NoName_Q14184,

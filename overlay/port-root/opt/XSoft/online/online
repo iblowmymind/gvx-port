@@ -1,0 +1,21 @@
+#!/bin/sh
+# online: GlobalView's Online Help (the KnowledgeSet reader krsm on /online's libraries)
+#
+# (The port's Bourne shell version of Xerox's C shell script, which the guest no longer
+# has a C shell for; it does what that one did, in the same order.)
+
+# Fix for European variant, MDominick 02/02/95
+# keep the current LANG variable in mind
+# set LANG to US otherwise Online Help will crash
+CUR_LANG_VAR=$LANG
+LANG=C; export LANG
+
+KRSM_PATHS=/online; export KRSM_PATHS
+PATH=/online:$PATH; export PATH
+
+/online/bin/krsm "$@"
+
+# Now set LANG back to the original value
+if [ "$CUR_LANG_VAR" != "" ]; then
+	LANG=$CUR_LANG_VAR; export LANG
+fi

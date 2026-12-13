@@ -1,0 +1,21 @@
+#!/bin/sh -e
+# nal: the Shared Document Services Online Help (the KnowledgeSet reader krsm on /nal's libraries)
+#
+# (The port's Bourne shell version of Xerox's C shell script, which the guest no longer
+# has a C shell for; it does what that one did, in the same order.)
+
+# Fix for European variant,
+# keep the current LANG variable in mind
+# set LANG to US otherwise Online Help will crash
+CUR_LANG_VAR=$LANG
+LANG=C; export LANG
+
+KRSM_PATHS=/nal; export KRSM_PATHS
+PATH=/nal:$PATH; export PATH
+
+/nal/bin/krsm "$@"
+
+# Now set LANG back to the original value
+if [ "$CUR_LANG_VAR" != "" ]; then
+	LANG=$CUR_LANG_VAR; export LANG
+fi

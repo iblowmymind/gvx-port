@@ -265,6 +265,32 @@ TEST(startgvx)
     CHECK_STREQ(out, "gvx \nhost:5 /l:/opt/XSoft/License/license.dat /ow/lib\n");
 }
 
+TEST(online_help)
+{
+    /* GlobalView's Online Help button runs /online/online (EXECUTE UNIX), a C shell script
+       in Xerox's release, and the SDS help /nal/nal is one too; the guest has no C shell, so
+       their Bourne shell versions (overlay/port-root) run the KnowledgeSet reader with LANG
+       C, KRSM_PATHS and the help directory first in PATH */
+    static const char *const help[] = {"online", "nal"};
+    for (int i = 0; i < 2; i++) {
+        char out[8192], src[128], rel[128], cmd[128], want[128], link[64];
+        snprintf(src, sizeof src, "overlay/port-root/opt/XSoft/%s/%s", help[i], help[i]);
+        snprintf(rel, sizeof rel, "data/root/opt/XSoft/%s/%s", help[i], help[i]);
+        lf_copy(src, lfp(&F, rel), 0755);
+        snprintf(rel, sizeof rel, "data/root/opt/XSoft/%s/bin/krsm", help[i]);
+        fx_write(lfp(&F, rel), "#!/bin/sh\necho \"krsm $# $*\"\necho \"$LANG $KRSM_PATHS ${PATH%%:*}\"\n");
+        chmod(lfp(&F, rel), 0755);
+        snprintf(link, sizeof link, "opt/XSoft/%s", help[i]);
+        snprintf(rel, sizeof rel, "data/root/%s", help[i]);
+        unlink(lfp(&F, rel));
+        CHECK(symlink(link, lfp(&F, rel)) == 0);
+        snprintf(cmd, sizeof cmd, "LANG=de /%s/%s -a 'b c'", help[i], help[i]);
+        CHECK_EQ(SH(out, cmd), 0);
+        snprintf(want, sizeof want, "krsm 2 -a b c\nC /%s /%s\n", help[i], help[i]);
+        CHECK_STREQ(out, want);
+    }
+}
+
 TEST(outside_a_session)
 {
     /* without GVX_SESSION gvsh is a plain shell on the host's files */
@@ -309,6 +335,7 @@ int main(void)
     RUN(commands_run_through_the_view);
     RUN(xerox_command_lines);
     RUN(startgvx);
+    RUN(online_help);
     RUN(outside_a_session);
     RUN(lp_commands);
     lf_cleanup(&F);
