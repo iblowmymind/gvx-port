@@ -42,9 +42,16 @@ window() {
 }
 has_window() { [ -n "$(window "$1")" ]; }
 
+# origin WINDOW: X and Y, WINDOW's upper-left corner on the screen (xdotool getwindowgeometry
+# adds the frame's offset once more under some window managers: xfwm4, openbox)
+origin() {
+    X=$(xwininfo -id "$1" | awk '/Absolute upper-left X:/ {print $NF}')
+    Y=$(xwininfo -id "$1" | awk '/Absolute upper-left Y:/ {print $NF}')
+}
+
 # click WINDOW X Y: a click at X,Y inside WINDOW (GlobalView acts on button release)
 click() {
-    eval "$(xdotool getwindowgeometry --shell "$1")"
+    origin "$1"
     xdotool mousemove $((X + $2)) $((Y + $3)) mousedown 1
     sleep 0.2
     xdotool mouseup 1

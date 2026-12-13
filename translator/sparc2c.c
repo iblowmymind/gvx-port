@@ -470,6 +470,8 @@ typedef struct {
     reloc_t *relv;
     size_t nrelv;
     sec_t *secs[256];           /* the allocated sections of a module (index < 255) */
+    uint32_t patch_a[8], patch_w[8];   /* guest instructions replaced (auto_patches) */
+    int npatch;
 } img_t;
 
 static int cmp_text(const void *a, const void *b)
@@ -515,6 +517,7 @@ static int img_word(const img_t *g, uint64_t a, uint32_t *w)
             size_t o = (size_t)(a - t->s);
             if (o + 4 > t->dlen) return 0;
             *w = be32(t->d + o);
+            for (int k = 0; k < g->npatch; k++) if (g->patch_a[k] == a) *w = g->patch_w[k];
             return 1;
         }
     }
@@ -1870,6 +1873,50 @@ static const struct { const char *sym, *thunk, *needle; } OVERRIDES[] = {
     {"XR_Shutdown", "pcr_XR_Shutdown", "Portable Common Runtime"},
 };
 
+/* Guest instructions replaced before translation (bugs in GlobalView itself), applied when
+   the symbol is there and every word to be replaced is as expected: symbol, offset, old
+   word, new word.  The image in guest memory keeps the original words. */
+static const struct { const char *sym; uint32_t off, old, new; } PATCHES[] = {
+    /* WindowImplA, Validate's restack (NoName_Q14184): to put a window below its BWS
+       siblings, the code walks XSibling down from the lowest of them for an X window to
+       stack above, one in a window manager's frame.  When there is none (no window
+       manager, or no framed GlobalView window below) the walk ends in NIL and the code reads
+       NIL.parent (`ld [%i5+0x40],%o0` at both places the walk can end in NIL): a
+       VM.AddressFault at logon.  Its own continuation already handles a NIL result (no
+       sibling: the stack mode alone, Below); `mov 1,%o0` takes that path. */
+    {"NoName_Q14184", 0x860, 0xd0076040, 0x90102001},
+    {"NoName_Q14184", 0x89c, 0xd0076040, 0x90102001},
+};
+
+static void auto_patches(img_t *g, FILE *log)
+{
+    const size_t np = sizeof PATCHES / sizeof *PATCHES;
+    if (g->module) return;
+    /* the patches of one symbol (consecutive entries) are applied all or none */
+    for (size_t k = 0, e; k < np; k = e) {
+        for (e = k + 1; e < np && !strcmp(PATCHES[e].sym, PATCHES[k].sym); e++) {}
+        const sym_t *y = NULL;
+        for (size_t i = 0; i < g->nsyms && !y; i++)
+            if (g->syms[i].type == STT_FUNC && !strcmp(g->syms[i].name, PATCHES[k].sym)) y = &g->syms[i];
+        if (!y) continue;
+        int ok = g->npatch + (int)(e - k) <= 8;
+        for (size_t j = k; j < e && ok; j++) {
+            uint32_t w;
+            ok = PATCHES[j].off + 4 <= y->size && img_word(g, y->value + PATCHES[j].off, &w) && w == PATCHES[j].old;
+        }
+        if (!ok) {
+            if (log) fprintf(log, "  patch %s: the code is not as expected, not patched\n", PATCHES[k].sym);
+            continue;
+        }
+        for (size_t j = k; j < e; j++) {
+            g->patch_a[g->npatch] = y->value + PATCHES[j].off;
+            g->patch_w[g->npatch++] = PATCHES[j].new;
+            if (log) fprintf(log, "  patch %s+0x%x at 0x%x: %08x -> %08x\n", PATCHES[j].sym, PATCHES[j].off,
+                             y->value + PATCHES[j].off, PATCHES[j].old, PATCHES[j].new);
+        }
+    }
+}
+
 static void set_hook(T *t, uint32_t a, const char *fn)
 {
     int isnew;
@@ -2066,6 +2113,7 @@ int sparc2c(const char *elf, const uint8_t *data, size_t size, const char *outdi
     }
     img_t g;
     if (img_open(&g, elf, data, size, o->object, err, errlen)) { free(own); return -1; }
+    auto_patches(&g, o->log);
     T t;
     memset(&t, 0, sizeof t);
     t.img = &g;

@@ -1055,8 +1055,8 @@ int main(int argc, char **argv, char **envp)
     /* the runtime's own descriptors live at >= RT_RESERVED_FD: open them under the hard
        limit, then give the guest a Solaris-like soft limit (see rt_apply_nofile) */
     struct rlimit nrl;
-    if (getrlimit(RLIMIT_NOFILE, &nrl) == 0 && nrl.rlim_cur >= 64 && nrl.rlim_cur <= SOL_NOFILE_MAX)
-        rt_nofile_cur = nrl.rlim_cur;   /* inherited across exec, as on Solaris */
+    if (getrlimit(RLIMIT_NOFILE, &nrl) == 0 && nrl.rlim_cur >= 64 + RT_NOFILE_SPARE && nrl.rlim_cur <= SOL_NOFILE_MAX + RT_NOFILE_SPARE)
+        rt_nofile_cur = nrl.rlim_cur - RT_NOFILE_SPARE;   /* inherited across exec, as on Solaris */
     if (getrlimit(RLIMIT_NOFILE, &nrl) == 0 && nrl.rlim_cur < nrl.rlim_max) {
         nrl.rlim_cur = nrl.rlim_max;
         setrlimit(RLIMIT_NOFILE, &nrl);

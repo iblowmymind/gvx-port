@@ -340,8 +340,10 @@ An install is owned by an ordinary user, in any directory, with nothing created 
   startgvx, and when that ends (or on `gvxctl stop`) ends every process in run/pids, the
   services and the System V semaphores, and empties run/.  Locks (`.gxnl-*`) and shared
   memory (file-backed everywhere) are in run/.
-- GlobalView needs a **window manager** (after logon its window-tree check dereferences a
-  NIL sibling without one); gvxctl starts mwm/olwm/twm on a display that has none.
+- GlobalView expects a **window manager**: gvxctl starts mwm/olwm/twm on a display that has
+  none, 8-bit Sun-style displays included.  Without one (or without a framed GlobalView
+  window below the one being restacked) logon used to end in VM.AddressFault; see "Logon
+  crash in the restack" below.
 - Faults in the guest window report **SEGV_MAPERR** where the guest has nothing mapped and
   SEGV_ACCERR only for protection (PCR turns these into VM.AddressFault vs
   VM.WriteProtectFault).
@@ -572,3 +574,39 @@ tempnam, libthread and dl stubs) and a translator fix: a function address built 
 `sethi` in a branch's delay slot (`be,a L ; sethi %hi(F),%o2`, `or %o2,%lo(F),%o2` at L)
 was never seen, so the callback F had no translated entry.  The reader asks the X server
 for 75-dpi bitmap fonts (Debian: xfonts-75dpi; XQuartz has them).
+
+## Logon crash in the restack; descriptors passed between processes (Dec 12, issue #35)
+"*** Uncaught error: VM.AddressFault" right after logon (SIGSEGV at 0x40 in NoName_Q14184,
+WindowImplA, from VerifyBuildXtree <- ValidateTree <- StartTMA <- LogonProc).  WindowImplA
+mirrors the X stacking of the root's children (CreateNotify, ReparentNotify, ConfigureNotify):
+a record's +0x40 is its X parent, +0x94 the next lower sibling, +0x98 the topmost child,
++0x90 the window id, +0x9c set for foreign windows (the window manager's frames, icon
+windows).  To put a window below its BWS siblings, Validate walks XSibling down from the
+lowest of them for a GlobalView window inside a foreign frame, to stack the window just
+above it.  When the walk finds none it ends in NIL and the code reads NIL.parent (on
+Solaris too: page 0 is not mapped).  Under mwm and xfwm4 the walk runs at every logon and
+finds the small "Global View" window (framed early, so below the later ones); under muffin
+it did not run at all (first logon of a fresh install included).  With no window manager
+nothing is framed and every logon crashed (gvxctl started none on an 8-bit Sun-style
+display: fixed).  With a window manager it takes a stacking in which no framed GlobalView
+window is below the lowest sibling, or a manager that does not reparent (not reproduced).  The code after
+the walk already handles NIL (no sibling: the stack mode alone, Below); the translator
+replaces the two loads that read NIL.parent (`ld [%i5+0x40],%o0`, offsets 0x860 and 0x89c)
+by `mov 1,%o0`, which takes that path (`PATCHES` in translator/sparc2c.c, applied only when
+the words are as expected).  Without a window manager, logon then works (3 of 3 crashed
+before).
+"PANIC RecvDescriptorVPOrderProc ... errno 77" while creating a mailbox: the NS file
+system keeps files open up to the descriptor limit it reads.  PCR sizes its descriptor
+table by getdtablesize() (XR_SetDTableSizeMax raises the soft limit to the hard one, at most
+2048), keeps its own descriptors at the top of it and moves every new descriptor into a slot
+of the table (dup2 + close: XR_UIOIOPFixDescriptor, XR_RecvDescriptorVPOrderProc), but the
+kernel needs a free descriptor for it first.  A descriptor passed with I_RECVFD (SCM_RIGHTS
+here) to a process whose table was full was dropped (MSG_CTRUNC; reported as EBADMSG, 77).
+Now the guest's limit is 32 below the host's (`RT_NOFILE_SPARE`: hard limit 992 for the
+guest), open() stops at the guest's limit, and a dropped descriptor is EMFILE.  In an SDS
+session GVXPackage then sits at 992 guest descriptors (top 991); Clearinghouse, File
+Service (Directory > Network > ... > file drawer, filedrawer.sh) work.
+Session tests: xdotool getwindowgeometry adds the frame's offset once more under xfwm4 and
+openbox (clicks landed one field too low: "the logon sheet stays"); lib.sh takes the
+corner from xwininfo, and logon.sh waits until a new sheet is drawn.
+

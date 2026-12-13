@@ -840,11 +840,8 @@ static void guest_display(const char *dpy, char *out, size_t n)
 static void start_display(const char *dpy)
 {
     if (!display_up(dpy)) die("cannot open the X display %s", dpy);
-    if (!strcmp(C.display_mode, "no") || display_is_sun8(dpy)) {
-        guest_display(dpy, gvx_display, sizeof gvx_display);
-        return;
-    }
-    /* GlobalView's window code needs a window manager */
+    /* GlobalView's windows are meant to be managed (see the restack patch in
+       translator/sparc2c.c, and focus and moving windows): on any display */
     if (!has_wm(dpy)) {
         static const char *const wms[] = {"mwm", "olwm", "twm", NULL};
         for (int i = 0; wms[i]; i++) {
@@ -859,6 +856,10 @@ static void start_display(const char *dpy)
             usleep(500000);
             break;
         }
+    }
+    if (!strcmp(C.display_mode, "no") || display_is_sun8(dpy)) {
+        guest_display(dpy, gvx_display, sizeof gvx_display);
+        return;
     }
     /* x8proxy: an 8-bit PseudoColor screen with Sun's colormap on the real display */
     char x8[VFS_PATH_MAX], outp[VFS_PATH_MAX];

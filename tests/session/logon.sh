@@ -18,11 +18,18 @@ w=$(window "Logon Option Sheet")
 # its window) and Start; without a workspace a second page asks whether to create one
 # (YES is preset) with its own Start
 second_page() {
-    eval "$(xdotool getwindowgeometry --shell "$1")"
+    origin "$1"
     # the band of the Name field is empty on the second page
     m=$(import -window root -crop 300x24+$((X + 150))+$((Y + 75)) -colorspace gray -format '%[fx:mean]' info:)
     awk -v m="$m" 'BEGIN { exit !(m > 0.995) }'
 }
+# the sheet's header band is drawn (a sheet that has just appeared is still blank)
+painted() {
+    origin "$1"
+    m=$(import -window root -crop 400x24+$X+$Y -colorspace gray -format '%[fx:mean]' info:)
+    awk -v m="$m" 'BEGIN { exit !(m < 0.98) }'
+}
+wait_for 120 "logon sheet drawn" painted "$w" || fail "the logon sheet is not drawn"
 if ! second_page "$w"; then
     type_into "$w" 219 85 "$user"
     type_into "$w" 219 117 "$GVX_TEST_PASSWORD"

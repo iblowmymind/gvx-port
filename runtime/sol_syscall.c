@@ -435,13 +435,14 @@ const char *rt_accounts(int group)
 uint32_t rt_nofile_cur = SOL_NOFILE_CUR;
 
 /* Enforce the guest's RLIMIT_NOFILE on the host (EMFILE at the Solaris limit, which
-   programs such as PCR size their descriptor tables by), without touching runtime
-   descriptors opened earlier at >= RT_RESERVED_FD. */
+   programs such as PCR size their descriptor tables by; RT_NOFILE_SPARE more for descriptors
+   that are not opened files, see rt.h), without touching runtime descriptors opened
+   earlier at >= RT_RESERVED_FD. */
 void rt_apply_nofile(void)
 {
     struct rlimit rl;
     if (getrlimit(RLIMIT_NOFILE, &rl) < 0) return;
-    rlim_t want = rt_nofile_cur;
+    rlim_t want = rt_nofile_cur + RT_NOFILE_SPARE;
     if (rl.rlim_max != RLIM_INFINITY && want > rl.rlim_max) want = rl.rlim_max;
     rl.rlim_cur = want;
     setrlimit(RLIMIT_NOFILE, &rl);
@@ -451,7 +452,7 @@ void rt_apply_nofile(void)
 void rt_nofile_lift(int on)
 {
     static int depth;
-    rt_nofile_lift_impl(&depth, on, rt_nofile_cur, RT_RESERVED_FD);
+    rt_nofile_lift_impl(&depth, on, rt_nofile_cur + RT_NOFILE_SPARE, RT_RESERVED_FD);
 }
 
 /* a guest path argument */
@@ -1442,7 +1443,8 @@ restart:
             long r = recvmsg(fd, &m, 0);
             if (r < 0) goto err;
             struct cmsghdr *c = CMSG_FIRSTHDR(&m);
-            if (!c || c->cmsg_type != SCM_RIGHTS) { errno = EBADMSG; goto err; }
+            /* (the kernel drops a descriptor the receiver's table has no room for) */
+            if (!c || c->cmsg_type != SCM_RIGHTS) { errno = m.msg_flags & MSG_CTRUNC ? EMFILE : EBADMSG; goto err; }
             int rfd;
             memcpy(&rfd, CMSG_DATA(c), sizeof(int));
             ST32(arg, rfd); ST32(arg + 4, getuid()); ST32(arg + 8, getgid());

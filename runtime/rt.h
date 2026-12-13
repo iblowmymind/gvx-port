@@ -108,11 +108,17 @@ uint32_t rt_sigreturn_sentinel(CPU *C);
 /* descriptors >= RT_RESERVED_FD belong to the runtime (logs); guests see a Solaris
  * RLIMIT_NOFILE well below it */
 #define RT_RESERVED_FD 4000
+/* The host's limit is RT_NOFILE_SPARE above the guest's.  GlobalView's NS file system keeps
+ * files open up to the limit it reads, and PCR passes descriptors between its processes
+ * (I_SENDFD/I_RECVFD: a network device opened by an I/O process): with the table full the
+ * passed descriptor is lost and PCR panics (RecvDescriptorVPOrderProc).  open() itself stops
+ * at the guest's limit (rt_fs_open); the spare ones are for every other kind of descriptor. */
+#define RT_NOFILE_SPARE 32
 #define SOL_NOFILE_CUR 256    /* initial soft limit; the guest may raise it to SOL_NOFILE_MAX */
 extern uint32_t rt_nofile_cur;
 void rt_apply_nofile(void);
 void rt_nofile_lift(int on);   /* runtime-internal descriptors: outside the guest's limit */
-#define SOL_NOFILE_MAX 1024
+#define SOL_NOFILE_MAX (1024 - RT_NOFILE_SPARE)
 
 /* the file system: rt_fs.h; accounts and the exec of guest programs */
 const char *rt_accounts(int group);   /* synthesized /etc/passwd (0), /etc/group (1) */
