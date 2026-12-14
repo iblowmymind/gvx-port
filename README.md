@@ -184,6 +184,10 @@ The default keyboard mapping is for a US English keyboard.
 
 ## Changelog
 
+**v0.1.3 (12/14/2026)**
+- Fix file service verification error
+- Fix online help
+
 **v0.1.2 (12/13/2026)**
 - Fix VM.AddressFault at logon
 - Fix RecvDescriptorVPOrderProc ... errno 77 crash
