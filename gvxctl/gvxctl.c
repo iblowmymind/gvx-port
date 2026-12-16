@@ -728,6 +728,7 @@ static int copy_file_host(const char *src, const char *dst)
 
 /* ------------------------------------------------------------------ the display */
 static char gvx_display[64];
+static int x8proxy_active;
 static int display_is_sun8(const char *d)
 {
     char cmd[512];
@@ -902,6 +903,7 @@ static void start_display(const char *dpy)
     close(pfd[0]);
     line[strcspn(line, "\r\n")] = 0;
     if (line[0] != ':') die("x8proxy did not start (see logs/x8proxy.log)");
+    x8proxy_active = 1;
     snprintf(gvx_display, sizeof gvx_display, "unix%s", line);
     say("8-bit display %s (x8proxy) on %s", line, dpy);
 }
@@ -1210,6 +1212,7 @@ static void startgvx_env(const char *gvxdpy, const char *hostdpy)
     if (hostdpy && *hostdpy) setenv("GVX_HOST_DISPLAY", hostdpy, 1);
     snprintf(vps, sizeof vps, "%d", C.vps);
     setenv("GVX_VPS", vps, 1);
+    if (x8proxy_active) setenv("GVX_SHM_EXT_ON", "1", 1);
     setenv("GVX_LOG", P(lp, sizeof lp, L.logs, "gvxport.log"), 1);
 }
 
