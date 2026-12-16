@@ -1253,6 +1253,26 @@ static int startgvx_action(int argc, char **argv)
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 }
 
+/* put the supervisor in its own session, away from the terminal: the command returns
+   while the session it started lives on; its messages stay in logs/gvxctl.log */
+static int detach_supervisor(void)
+{
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0) die("fork: %s", strerror(errno));
+    if (pid > 0) {
+        printf("gvxctl: Starting GlobalView…\n");
+        fflush(stdout);
+        return 1;
+    }
+    if (setsid() < 0) die("setsid: %s", strerror(errno));
+    int nul = open("/dev/null", O_RDWR);
+    if (nul < 0) die("/dev/null: %s", strerror(errno));
+    dup2(nul, 0); dup2(nul, 1); dup2(nul, 2);
+    if (nul > 2) close(nul);
+    return 0;
+}
+
 static int cmd_start(int argc, char **argv)
 {
     if (getuid() == 0) die("GlobalView does not run as root");
@@ -1265,6 +1285,7 @@ static int cmd_start(int argc, char **argv)
         if (errno == EWOULDBLOCK) die("a session of %s is running (gvxctl status, gvxctl stop)", home);
         die("%s/session.lock: %s", L.run, strerror(errno));
     }
+    if (detach_supervisor()) return 0;
     P(pid_dir, sizeof pid_dir, L.run, "pids");
     if (run_is_stale()) {
         say("the last session did not end cleanly: cleaning up");
