@@ -184,6 +184,10 @@ The default keyboard mapping is for a US English keyboard.
 
 ## Changelog
 
+**v0.1.4 (12/16/2026)**
+- Start GVX in the background
+- Speed up x8proxy rendering
+
 **v0.1.3 (12/14/2026)**
 - Fix file service verification error
 - Fix online help
