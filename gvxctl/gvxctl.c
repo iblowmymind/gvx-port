@@ -317,7 +317,7 @@ static pid_t spawn(const char *logname, const char *guest_cwd, void (*fn)(void *
     pid_t pid = fork();
     if (pid != 0) return pid;
     setpgid(0, 0);
-    signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_DFL); signal(SIGCHLD, SIG_DFL);
+    signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_DFL); signal(SIGQUIT, SIG_DFL); signal(SIGCHLD, SIG_DFL);
     int nul = open("/dev/null", O_RDONLY);
     if (nul >= 0) { dup2(nul, 0); close(nul); }
     if (logname) {
@@ -932,8 +932,37 @@ static void choose_keyboard(const char *dpy)
 }
 
 /* ------------------------------------------------------------------ start */
-static volatile sig_atomic_t stop_requested;
-static void on_signal(int s) { stop_requested = s; }
+static volatile sig_atomic_t stop_requested, term_requested, term_needs_control;
+static void on_signal(int s)
+{
+    /* a detached supervisor accepts SIGTERM only together with the control file
+       written by gvxctl stop; terminal applications that kill stray descendants
+       must not end GlobalView */
+    if (s == SIGTERM && term_needs_control) term_requested = 1;
+    else stop_requested = s;
+}
+static int stop_now(void)
+{
+    if (stop_requested) return 1;
+    if (term_requested) {
+        term_requested = 0;
+        char p[VFS_PATH_MAX];
+        struct stat st;
+        if (stat(P(p, sizeof p, L.run, "stop-request"), &st) == 0) stop_requested = SIGTERM;
+        else lg("ignored SIGTERM without a gvxctl stop request");
+    }
+    return stop_requested != 0;
+}
+static void supervisor_signals(void)
+{
+    term_needs_control = 1;
+    struct sigaction sa = {0};
+    sa.sa_handler = on_signal;
+    sigaction(SIGTERM, &sa, NULL);
+    signal(SIGINT, SIG_IGN);
+    signal(SIGQUIT, SIG_IGN);
+    signal(SIGHUP, SIG_IGN);
+}
 
 static char *sv(const char *s) { return (char *)s; }
 
@@ -1028,12 +1057,12 @@ static void start_xns(struct vfs *v)
     int rc = wait_child(p, 30);
     if (rc != 0) lg("xnsstart: status %d", rc);
     /* (xnsup gives xnsstart ten seconds before tihelper) */
-    for (int i = 0; i < 100 && !stop_requested; i++) usleep(100000);
+    for (int i = 0; i < 100 && !stop_now(); i++) usleep(100000);
     char *th[] = {sv("tihelper"), sv("default domain"), C.domain, sv("default organization"), C.organization,
                   sv("courier server dir0"), sv("/scsx/bs5800/bin"), sv("courier server dir1"), sv("/opt/XSoft/Comm/bin"),
                   sv("-f"), sv("/opt/XSoft/Comm/misc/tihelper.strings"), NULL};
     svc_add("tihelper", guest("xnsup.log", "/", "/opt/XSoft/Comm/bin/tihelper", th, NULL), 0);
-    for (int i = 0; i < 20 && !stop_requested; i++) usleep(100000);
+    for (int i = 0; i < 20 && !stop_now(); i++) usleep(100000);
     {   /* tihelper puts itself in the background (its first process exits, with a status
            that means nothing); a signal means it crashed */
         int st;
@@ -1260,19 +1289,31 @@ static int startgvx_action(int argc, char **argv)
    while the session it started lives on; its messages stay in logs/gvxctl.log */
 static int detach_supervisor(void)
 {
+    int syncfd[2];
+    if (pipe(syncfd) < 0) die("pipe: %s", strerror(errno));
     fflush(NULL);
     pid_t pid = fork();
     if (pid < 0) die("fork: %s", strerror(errno));
     if (pid > 0) {
+        close(syncfd[1]);
+        char ok;
+        ssize_t r;
+        do r = read(syncfd[0], &ok, 1); while (r < 0 && errno == EINTR);
+        close(syncfd[0]);
+        if (r != 1) die("cannot detach the session supervisor");
         printf("gvxctl: Starting GlobalView…\n");
         fflush(stdout);
         return 1;
     }
+    close(syncfd[0]);
     if (setsid() < 0) die("setsid: %s", strerror(errno));
+    supervisor_signals();
     int nul = open("/dev/null", O_RDWR);
     if (nul < 0) die("/dev/null: %s", strerror(errno));
     dup2(nul, 0); dup2(nul, 1); dup2(nul, 2);
     if (nul > 2) close(nul);
+    if (write(syncfd[1], "x", 1) != 1) _exit(127);
+    close(syncfd[1]);
     return 0;
 }
 
@@ -1330,23 +1371,18 @@ static int cmd_start(int argc, char **argv)
 #ifdef __linux__
     prctl(PR_SET_CHILD_SUBREAPER, 1);
 #endif
-    struct sigaction sa = {0};
-    sa.sa_handler = on_signal;
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGHUP, &sa, NULL);
     lg("starting release %s (%s) on %s", release_id, C.sds ? "sds" : "nosds", dpy);
     struct vfs *v = gvx_layout_vfs(&L, getuid(), getgid());
     if (!v) die("cannot open the view of %s: %s", L.index, strerror(errno));
     first_start(v);
     gen_files(v);
     if (!C.standalone) start_xns(v);
-    if (!stop_requested && C.sds && !C.standalone) start_sds(v);
-    if (!stop_requested) start_display(dpy);
-    if (!stop_requested) start_printer();
+    if (!stop_now() && C.sds && !C.standalone) start_sds(v);
+    if (!stop_now()) start_display(dpy);
+    if (!stop_now()) start_printer();
     choose_keyboard(dpy);
     pid_t init = -1;
-    if (!stop_requested) {
+    if (!stop_now()) {
         /* startgvx, with the environment Xerox's scripts expect */
         startgvx_env(gvx_display, dpy);
         write_host(P(p, sizeof p, L.run, "display"), gvx_display, 0644);
@@ -1366,7 +1402,7 @@ static int cmd_start(int argc, char **argv)
        for gvx.initiator); the session lasts while a process of GlobalView (not one of the
        services) is alive, and ends when XWSScript, GlobalView proper, has ended */
     int status = 0, init_done = 0;
-    while (!stop_requested && init > 0) {
+    while (!stop_now() && init > 0) {
         int st;
         pid_t r;
         while ((r = waitpid(-1, &st, WNOHANG)) > 0) {
@@ -1546,6 +1582,8 @@ static int cmd_stop(int argc, char **argv)
        number may have gone to another process since) */
     if (sup > 0 && !gvx_pid_alive(pid_dir, sup)) sup = -1;
     if (sup > 0 && !force) {
+        char sp[VFS_PATH_MAX];
+        write_host(P(sp, sizeof sp, L.run, "stop-request"), "stop\n", 0644);
         kill(sup, SIGTERM);
         for (int i = 0; i < 600; i++) {
             if (flock(lockfd, LOCK_EX | LOCK_NB) == 0) { say("session stopped"); return 0; }
