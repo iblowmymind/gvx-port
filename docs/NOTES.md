@@ -493,11 +493,11 @@ during a session, and no program of the host (tests/session/no-port-scripts.sh).
 Environment variables: `tests/check-env.sh` (part of `make -f packaging/Makefile test`) lists every `GVX_` name
 the sources use, in groups, and fails on an unlisted one or one this list does not name.
 Set by the user: `GVX_HOME` (the install), `GVX_TRACE`, `GVX_CACHE_STRICT` (no translation
-at run time: a program without native code fails).  Set by gvxctl for the session's
+at run time: a program without native code fails), `GVX_SHM_EXT_ON` (x8proxy's
+shared-memory raster path, an experimental opt-in).  Set by gvxctl for the session's
 programs: `GVX_SESSION`, `GVX_CWD`, `GVX_VCRED`, `GVX_FAKEROOT`, `GVX_LOG`,
 `GVX_XNSK_SOCKET`, `GVX_VPS`, `GVX_HOST_DISPLAY`, `GVX_PRINTER_DEV`, `GVX_PRINT_DROP`,
-`GVX_PRINT_ACTION`, `GVX_PRINTER`, `GVX_PAPER`, `GVX_SHM_EXT_ON` (the
-shared-memory raster path of x8proxy).  Developer switches of the runtime
+`GVX_PRINT_ACTION`, `GVX_PRINTER`, `GVX_PAPER`.  Developer switches of the runtime
 ("Runtime debugging aids"): `GVX_BREAK`, `GVX_BREAK_PEEK`, `GVX_BREAK_STR`, `GVX_WATCH`,
 `GVX_PRECALL`, `GVX_PRECALL_EXIT`, `GVX_HEAPWATCH`, `GVX_SHM_ARENA`, `GVX_TEST_PAGESIZE`,
 `GVX_DIR_SNAPSHOT`, `GVX_WAKE_PIPE`.  The build's: `GVX_CC_LAUNCHER`, `GVX_CFLAGS`,
