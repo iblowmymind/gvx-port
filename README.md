@@ -184,6 +184,9 @@ The default keyboard mapping is for a US English keyboard.
 
 ## Changelog
 
+**v0.1.5 (12/16/2026)**
+- Keep detached sessions alive across terminal shutdown
+
 **v0.1.4 (12/16/2026)**
 - Start GVX in the background
 - Speed up x8proxy rendering
