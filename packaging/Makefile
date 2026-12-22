@@ -22,7 +22,7 @@ VFS_HDR := vfs/vfs.h vfs/vfs_internal.h vfs/sha256.h vfs/layout.h vfs/exec.h vfs
 VFS_OBJ := $(VFS_SRC:%.c=$(OUT)/%.o)
 LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 
-TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
+TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_expose $(OUT)/tests/test_resize $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
          $(OUT)/tests/test_pidreg $(OUT)/tests/test_rtfs \
          $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh $(OUT)/tests/test_nethub \
          $(OUT)/tests/test_gvxtranslate $(OUT)/tests/test_printd $(OUT)/tests/test_keyboard $(OUT)/tests/test_release $(OUT)/tests/test_x8proxy
@@ -161,6 +161,14 @@ fuzz-every: $(OUT)/tests/vfs-fuzz
 	TMPDIR=$(TEST_TMP) $< --steps $(FUZZ_EVERY_STEPS) --seed 22 --casefold on --every 1
 
 $(OUT)/tests/test_nofile: tests/unit/test_nofile.c runtime/rt_nofile.h tests/unit/harness.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $<
+
+$(OUT)/tests/test_expose: tests/unit/test_expose.c runtime/rt_expose.h tests/unit/harness.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $<
+
+$(OUT)/tests/test_resize: tests/unit/test_resize.c runtime/rt_resize.h tests/unit/harness.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -o $@ $<
 

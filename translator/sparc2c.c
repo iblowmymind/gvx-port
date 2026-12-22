@@ -470,7 +470,7 @@ typedef struct {
     reloc_t *relv;
     size_t nrelv;
     sec_t *secs[256];           /* the allocated sections of a module (index < 255) */
-    uint32_t patch_a[8], patch_w[8];   /* guest instructions replaced (auto_patches) */
+    uint32_t patch_a[16], patch_w[16]; /* guest instructions replaced (auto_patches) */
     int npatch;
 } img_t;
 
@@ -1886,6 +1886,32 @@ static const struct { const char *sym; uint32_t off, old, new; } PATCHES[] = {
        sibling: the stack mode alone, Below); `mov 1,%o0` takes that path. */
     {"NoName_Q14184", 0x860, 0xd0076040, 0x90102001},
     {"NoName_Q14184", 0x89c, 0xd0076040, 0x90102001},
+    /* WindowImplA, EnumerateInvalidBoxes: at every 50th box of a window's damage the code
+       checks the list for a loop, starting at the box after it without a look whether there
+       is one: damage of exactly 50 boxes (100, ...) reads NIL.next, a VM.AddressFault in the
+       middle of a repaint (fast resizes, windows on top of one another).  The test before
+       the loop, "fewer than 1 box so far", is never true; made to ask for a NIL box instead
+       (the load moved before it), it skips the check, and the list ends as usual. */
+    {"EnumerateInvalidBoxes_P240", 0xdc, 0x80a5e001, 0xf0072010},   /* cmp %l7,1 -> ld [%i4+0x10],%i0 */
+    {"EnumerateInvalidBoxes_P240", 0xe0, 0xf0072010, 0x80a62001},   /* ld ... -> cmp %i0,1 */
+    /* WindowImplA, XNotifyProc: a ConfigureNotify of an inner window clears the box the window
+       is still to get (+0xb4), also one set after the size it reports was asked for: the inner
+       windows keep an older size of the frame's (fast resizes).  The words that clear it are
+       taken out here (CalcBoxAndPlace, ChangeBoxAndPlace); rt_hook_box_notified clears it
+       instead, unless it is newer, and rt_hook_box_queue then has the window validated again
+       in place of the test of its notify proc (runtime/rt_resize.h). */
+    {"NoName_Q14664", 0x18c, 0xc026e0b4, 0x01000000},
+    {"NoName_Q14664", 0x198, 0xc02220b8, 0x01000000},
+    {"NoName_Q14664", 0x1a4, 0xc022a0bc, 0x01000000},
+    {"NoName_Q14664", 0x1b0, 0xc02320c0, 0x01000000},
+    {"NoName_Q14784", 0x164, 0xc02460b4, 0x01000000},
+    {"NoName_Q14784", 0x170, 0xc024e0b8, 0x01000000},
+    {"NoName_Q14784", 0x17c, 0xc02560bc, 0x01000000},
+    {"NoName_Q14784", 0x188, 0xc025e0c0, 0x01000000},
+    {"XNotifyProc_P2460", 0x1080, 0xd20220e8, 0x01000000},          /* ld [%o0+0xe8],%o1 */
+    /* WindowImplA, EnterDisplay: its test of the frame lock after the wait for it, done by
+       rt_hook_frame_waited (runtime/rt_resize.h) */
+    {"EnterDisplay_P5340", 0x104, 0xd6062140, 0x01000000},          /* ld [%i0+0x140],%o3 */
 };
 
 static void auto_patches(img_t *g, FILE *log)
@@ -1899,7 +1925,7 @@ static void auto_patches(img_t *g, FILE *log)
         for (size_t i = 0; i < g->nsyms && !y; i++)
             if (g->syms[i].type == STT_FUNC && !strcmp(g->syms[i].name, PATCHES[k].sym)) y = &g->syms[i];
         if (!y) continue;
-        int ok = g->npatch + (int)(e - k) <= 8;
+        int ok = g->npatch + (int)(e - k) <= (int)(sizeof g->patch_a / sizeof *g->patch_a);
         for (size_t j = k; j < e && ok; j++) {
             uint32_t w;
             ok = PATCHES[j].off + 4 <= y->size && img_word(g, y->value + PATCHES[j].off, &w) && w == PATCHES[j].old;
@@ -1935,12 +1961,55 @@ static const sym_t *last_sym(img_t *g, const char *name)
     return r;
 }
 
+/* Guest code that goes on after a run-time hook (bugs in GlobalView itself), applied when the
+   symbols of a group are there and the word at each of its places is as expected: group,
+   symbol, offset, word (after PATCHES), hook */
+static const struct { int group; const char *sym; uint32_t off, word; const char *fn; } HOOKS[] = {
+    /* WindowImplA: equal Expose events are counted wrongly (runtime/rt_expose.h) */
+    {1, "SyncXExpose_P4560", 0x34, 0x80900008, "rt_hook_expose_sync"},     /* after XR_EqualWords */
+    {1, "SyncXExpose_P4560", 0x70, 0xda076144, "rt_hook_expose_waited"},   /* after XR_Wait */
+    {1, "NotifyXExpose_P4620", 0x1c, 0xe8076144, "rt_hook_expose_notify"}, /* after XR_MonitorEntry */
+    /* WindowImplA: a box still to be applied is lost (PATCHES; runtime/rt_resize.h) */
+    {2, "NoName_Q14664", 0x13c, 0x80900008, "rt_hook_box_notified"},       /* after XR_EqualWords */
+    {2, "XNotifyProc_P2460", 0x1080, 0x01000000, "rt_hook_box_queue"},     /* before its use of %o1 */
+    /* WindowImplA: a wake-up taken for a timeout puts the frame lock out of step (rt_resize.h) */
+    {3, "EnterDisplay_P5340", 0xd0, 0xe807bff8, "rt_hook_frame_wait"},     /* before the wait */
+    {3, "EnterDisplay_P5340", 0x104, 0x01000000, "rt_hook_frame_waited"},  /* after it */
+    {3, "NoName_Q14844", 0, 0x9de3bfa0, "rt_hook_frame_released"},         /* NotifySlideSize */
+};
+
+static void bug_hooks(T *t)     /* the hooks of one group (consecutive entries): all or none */
+{
+    img_t *g = t->img;
+    const size_t nh = sizeof HOOKS / sizeof *HOOKS;
+    uint32_t at[sizeof HOOKS / sizeof *HOOKS];
+    for (size_t b = 0, e; b < nh; b = e) {
+        int ok = 1;
+        for (e = b; e < nh && HOOKS[e].group == HOOKS[b].group; e++) {
+            const sym_t *y = ok ? last_sym(g, HOOKS[e].sym) : NULL;
+            uint32_t w;
+            if (!y) { ok = 0; continue; }
+            if (HOOKS[e].off + 4 > y->size || !img_word(g, y->value + HOOKS[e].off, &w) || w != HOOKS[e].word) {
+                if (t->log) fprintf(t->log, "  hook %s: the code is not as expected, not hooked\n", HOOKS[e].fn);
+                ok = 0;
+                continue;
+            }
+            at[e] = y->value + HOOKS[e].off;
+        }
+        for (size_t k = b; k < e && ok; k++) {
+            set_hook(t, at[k], HOOKS[k].fn);
+            if (t->log) fprintf(t->log, "  hook %s at 0x%x\n", HOOKS[k].fn, at[k]);
+        }
+    }
+}
+
 /* run-time hooks: log each FLEXlm checkout, register translated modules once
    XR_ILElfRelocate succeeded */
 static void auto_hooks(T *t)
 {
     img_t *g = t->img;
     if (g->module) return;
+    bug_hooks(t);
     const sym_t *dc = last_sym(g, "do_checkout"), *lc = last_sym(g, "lm_checkout");
     if (dc && lc) {
         for (uint64_t a = dc->value; a < (uint64_t)dc->value + dc->size; a += 4) {

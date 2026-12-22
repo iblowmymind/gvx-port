@@ -587,6 +587,46 @@ ENOENT.  overlay/port-root carries Bourne shell versions of both (same steps: LA
 KRSM_PATHS and PATH set to the library, krsm with the arguments); tests/unit/test_gvsh.c runs
 them with a stand-in krsm.
 
+## Fast resizes: blank windows, missing contents, VM.AddressFault (Dec 22)
+A window resized with its contents shown (quartz-wm, or any manager that resizes in many
+steps) could stay half blank, ignore input for a while, or end GlobalView.  Four bugs of
+Xerox's WindowImplA, on every platform; both show under mwm on Xvfb when a client sends the
+window manager a burst of size changes.
+- Blank: each Expose goes to two threads, one that notes the damage (XNotifyProc ->
+  NotifyXExpose) and the foreground, which repaints once the other has had the same event
+  (SyncXExpose).  They keep in step with a count and a copy of the last event, compared by
+  value.  During a resize GlobalView may send no request between two steps, and then the same
+  rectangle is exposed again under the same serial number: an earlier event is taken for the
+  last one, the count is cleared, and at the end the foreground waits for announcements that
+  were made long ago, until a timeout or the next Expose.  The translator puts hooks into
+  both procedures (`HOOKS` in translator/sparc2c.c); the runtime then keeps the announced
+  events in order and matches them one to one (runtime/rt_expose.h,
+  tests/unit/test_expose.c).
+- Crash: SIGSEGV at 0x10 in EnumerateInvalidBoxes.  Every 50 boxes of a window's damage it
+  checks the list for a loop, and starts at the next box without a look whether there is
+  one: damage of exactly 50 boxes (or 100, ...) reads NIL.next.  Two patched instructions
+  (`PATCHES`) skip the check there.
+- Missing contents: the inner windows (body, scroll bars) stay at an older size than the
+  frame, with a blank strip or clipped contents that no repaint mends.  XNotifyProc notes the
+  box an inner window is to get (its target, +0xb4), the background thread asks X for it, and
+  the window's ConfigureNotify clears the target as done.  When the frame has had another
+  step in between, that report is about the older box, and the newer target is lost.  Now a
+  report clears only the target it fulfils, and otherwise the window is validated again
+  (`rt_hook_box_*`, runtime/rt_resize.h, tests/unit/test_resize.c).  Only for windows inside
+  GlobalView's own: a window manager may refuse a box, and must not be asked again for ever.
+- Frozen for up to 10 seconds: GlobalView does not draw between the size reports of the
+  manager's frame and of the window in it (LockMotifSize, LockOpenLookSize, NotifySlideSize:
+  +1 for one, -1 for the other, unlocked at 0).  EnterDisplay waits for the unlocking, and if
+  the lock is on afterwards takes that for a timeout and sets the count to 0.  It may as well
+  have been woken in time and the next step have locked again: the count is then out of step,
+  each pair locks where it should unlock, and the resize ends locked, until the wait really
+  times out.  The unlockings are counted now, and the reset is for real timeouts
+  (`rt_hook_frame_*`, same files).
+
+To see it: many size changes from a client, a few ms apart, then compare the size of the
+window's first child with the window's (width - 2, height - 26 under mwm).  Before: 20 of 54
+such resizes ended with an older size; after: 1 of 472 (not explained).  Not tested under quartz-wm.
+
 ## Logon crash in the restack; descriptors passed between processes (Dec 12, issue #35)
 "*** Uncaught error: VM.AddressFault" right after logon (SIGSEGV at 0x40 in NoName_Q14184,
 WindowImplA, from VerifyBuildXtree <- ValidateTree <- StartTMA <- LogonProc).  WindowImplA

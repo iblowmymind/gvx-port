@@ -10,6 +10,8 @@
 #include "host.h"
 #include "rt.h"
 #include "layout.h"
+#include "rt_expose.h"
+#include "rt_resize.h"
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <stdlib.h>
@@ -1757,6 +1759,116 @@ void rt_hook_lm_checkout(CPU *C, uint32_t pc)
     (void)pc;
     int r = (int32_t)C->w[0];
     rt_log("license: checkout %s -> %d %s", gstr(C->w[16]), r, flexlm_errname(r));
+}
+/* WindowImplA's bookkeeping of Expose events (rt_expose.h).  Each hook follows a call in the
+   guest's own code, under its monitor, and sets the count that the code there goes on with;
+   the monitor, the wait and the wake-up stay the guest's. */
+#define EXPOSE_COUNT 0x144      /* in the module's global frame, %i5 in both procedures */
+static rt_expose_t *exposes;    /* shared by PCR's virtual processors, which are processes */
+__attribute__((constructor)) static void expose_init(void)
+{
+    void *p = mmap(NULL, sizeof *exposes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (p != MAP_FAILED) exposes = p;
+}
+static void expose_event(uint32_t a, uint32_t ev[RT_EXPOSE_WORDS])
+{
+    for (int i = 0; i < RT_EXPOSE_WORDS; i++) ev[i] = LD32(a + 4 * (uint32_t)i);
+}
+/* NotifyXExpose, the monitor entered: the code adds 1 to the count, and wakes the
+   foreground when that makes less than 1 */
+void rt_hook_expose_notify(CPU *C, uint32_t pc)
+{
+    (void)pc;
+    uint32_t ev[RT_EXPOSE_WORDS];
+    if (!exposes) return;
+    expose_event(C->w[16], ev);
+    int32_t n = rt_expose_announce(exposes, ev);
+    /* (another event than the one waited for: at least 1, no wake-up) */
+    ST32(C->w[21] + EXPOSE_COUNT, (uint32_t)(n - 1));
+}
+/* SyncXExpose, after its comparison with the last event announced: the code waits when the
+   count is negative, and repaints when it is 0 */
+void rt_hook_expose_sync(CPU *C, uint32_t pc)
+{
+    (void)pc;
+    uint32_t ev[RT_EXPOSE_WORDS];
+    if (!exposes) return;
+    expose_event(C->w[16], ev);
+    ST32(C->w[21] + EXPOSE_COUNT, (uint32_t)rt_expose_handle(exposes, ev));
+    C->w[0] = 0;                /* "not equal": the count stays */
+}
+/* SyncXExpose, after the wait */
+void rt_hook_expose_waited(CPU *C, uint32_t pc)
+{
+    (void)pc;
+    if (exposes) ST32(C->w[21] + EXPOSE_COUNT, (uint32_t)rt_expose_waited(exposes));
+}
+/* WindowImplA's bookkeeping of the boxes its windows are still to get (rt_resize.h) */
+#define WIN_BOX     0x4c        /* x, y, width, height as last reported by X */
+#define WIN_FRAME   0x9c        /* set in a window that is not GlobalView's own */
+#define WIN_TARGET  0xb4        /* the box asked for and not yet reported; all 0: none */
+#define WIN_NOTIFY  0xe8        /* the procedure told of a new box */
+#define GF_ROOT     0x224       /* the root's window, in the global frame */
+/* a GlobalView window inside another one: no window manager has a say in its box */
+static int inner_window(uint32_t win, uint32_t parent, uint32_t root)
+{
+    return win && parent && parent != root && !LD32(win + WIN_FRAME) && !LD32(parent + WIN_FRAME);
+}
+static void box_at(uint32_t a, uint32_t b[4])
+{
+    for (int i = 0; i < 4; i++) b[i] = LD32(a + 4 * (uint32_t)i);
+}
+/* CalcBoxAndPlace, under the monitor, the reported box computed: its code to clear the target
+   is patched out (PATCHES in the translator) and done here, unless the target is newer.
+   %i0: address of XNotifyProc's frame record, with the window at 0xc0, its parent at 0xc4 and
+   the reported box at 0xe8; %i5: the global frame */
+void rt_hook_box_notified(CPU *C, uint32_t pc)
+{
+    (void)pc;
+    uint32_t f = LD32(C->w[16]), win = LD32(f + 0xc0), target[4], box[4];
+    box_at(win + WIN_TARGET, target);
+    box_at(f + 0xe8, box);
+    if (inner_window(win, LD32(f + 0xc4), LD32(C->w[21] + GF_ROOT)) && rt_resize_newer(target, box)) return;
+    for (uint32_t i = 0; i < 16; i += 4) ST32(win + WIN_TARGET + i, 0);
+}
+/* XNotifyProc, about to queue the window for validation if it has a notify procedure (%o1):
+   also if its target was kept.  %o0: the window */
+void rt_hook_box_queue(CPU *C, uint32_t pc)
+{
+    (void)pc;
+    uint32_t win = C->w[0], target[4];
+    box_at(win + WIN_TARGET, target);
+    C->w[1] = LD32(win + WIN_NOTIFY) | rt_resize_set(target);
+}
+/* WindowImplA's lock between the two size reports of frame and window (rt_resize.h), all under
+   its monitor.  Without the shared count: as the original */
+#define GF_FRAME_LOCK 0x140
+static uint32_t *frame_released;    /* unlockings so far, shared by the virtual processors */
+__attribute__((constructor)) static void frame_init(void)
+{
+    void *p = mmap(NULL, sizeof *frame_released, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (p != MAP_FAILED) frame_released = p;
+}
+/* NotifySlideSize, about to unlock */
+void rt_hook_frame_released(CPU *C, uint32_t pc)
+{
+    (void)C; (void)pc;
+    if (frame_released) ++*frame_released;
+}
+/* EnterDisplay, before it looks at the lock and waits for it.  The count is kept in the
+   caller's frame, in the word for this procedure's first argument: it has none (SPARC ABI) */
+void rt_hook_frame_wait(CPU *C, uint32_t pc)
+{
+    (void)pc;
+    if (frame_released) ST32(C->w[22] + 0x44, *frame_released);
+}
+/* EnterDisplay, after the wait: %o3, whether to reset the lock and its count (%i0: the global
+   frame) */
+void rt_hook_frame_waited(CPU *C, uint32_t pc)
+{
+    (void)pc;
+    uint32_t lock = LD32(C->w[16] + GF_FRAME_LOCK);
+    C->w[3] = frame_released ? (uint32_t)rt_resize_timed_out(lock, *frame_released, LD32(C->w[22] + 0x44)) : lock;
 }
 static uint32_t t_gvx_timeStamp(CPU *C)
 {
