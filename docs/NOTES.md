@@ -253,6 +253,12 @@ manager (tested on Xvfb at depth 24 with mwm).
 - Depth-8 pixmaps and images are expanded through the colormap; GetImage maps back to
   cells.
 - MIT-SHM, BIG-REQUESTS, RENDER, Composite and GLX are hidden.
+- On XQuartz the proxy works around quartz-wm (x8proxy.c, "quartz-wm"; dialogs are made
+  override-redirect, so they have no title bar and take the first click).  XQuartz accepts
+  connections before its xinitrc has started quartz-wm, so the proxy looks for it again
+  whenever a workaround is needed, and gvxctl waits up to 10 s for it before it starts a
+  window manager of its own.  `logs/x8proxy.log` says when quartz-wm was found
+  (tests/unit/test_x8proxy.c).
 gvxctl starts the proxy when the display is not already a Sun-style 8-bit screen
 (`[display] mode = auto|proxy|no`).  The proxy's socket is mode 0777 because
 gvx.initiator runs as xwssysu, and DISPLAY is unix:N because gvx.initiator insists on

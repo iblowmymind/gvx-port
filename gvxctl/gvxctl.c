@@ -766,6 +766,31 @@ static int has_wm(const char *d)
     pclose(f);
     return wm;
 }
+/* XQuartz answers before its session (xinitrc) has started quartz-wm: "no window manager"
+   means nothing there until that has had its time.  Without the wait, a start that also
+   starts XQuartz could put twm in quartz-wm's place. */
+static int is_xquartz(const char *d)
+{
+    char cmd[512], line[256];
+    snprintf(cmd, sizeof cmd, "xprop -display '%s' -root _NATIVE_SCREEN_ORIGIN 2>/dev/null", d);
+    FILE *f = popen(cmd, "r");
+    if (!f) return 0;
+    int is = fgets(line, sizeof line, f) && !strncmp(line, "_NATIVE_SCREEN_ORIGIN(", 22);
+    pclose(f);
+    return is;
+}
+static int stop_now(void);
+static int wait_wm(const char *d)
+{
+    if (has_wm(d)) return 1;
+    if (!is_xquartz(d)) return 0;
+    lg("waiting for XQuartz's window manager");
+    for (int i = 0; i < 40 && !stop_now(); i++) {   /* 10 s */
+        usleep(250000);
+        if (has_wm(d)) return 1;
+    }
+    return 0;
+}
 static int on_path(const char *prog)
 {
     const char *path = getenv("PATH");
@@ -842,7 +867,7 @@ static void start_display(const char *dpy)
     if (!display_up(dpy)) die("cannot open the X display %s", dpy);
     /* GlobalView's windows are meant to be managed (see the restack patch in
        translator/sparc2c.c, and focus and moving windows): on any display */
-    if (!has_wm(dpy)) {
+    if (!wait_wm(dpy) && !stop_now()) {
         static const char *const wms[] = {"mwm", "olwm", "twm", NULL};
         for (int i = 0; wms[i]; i++) {
             if (!on_path(wms[i])) continue;

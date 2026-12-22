@@ -25,9 +25,9 @@ LIBVFS  := $(OUT)/vfs/libgvxvfs.a
 TESTS := $(OUT)/tests/test_harness $(OUT)/tests/test_nofile $(OUT)/tests/test_vfs $(OUT)/tests/test_exec \
          $(OUT)/tests/test_pidreg $(OUT)/tests/test_rtfs \
          $(OUT)/tests/test_attrs $(OUT)/tests/test_config $(OUT)/tests/test_shm $(OUT)/tests/test_applets $(OUT)/tests/test_gvsh $(OUT)/tests/test_nethub \
-         $(OUT)/tests/test_gvxtranslate $(OUT)/tests/test_printd $(OUT)/tests/test_keyboard $(OUT)/tests/test_release
+         $(OUT)/tests/test_gvxtranslate $(OUT)/tests/test_printd $(OUT)/tests/test_keyboard $(OUT)/tests/test_release $(OUT)/tests/test_x8proxy
 PROGS := $(OUT)/bin/gvxidx $(OUT)/tests/vfs-fuzz $(OUT)/bin/gvxctl $(OUT)/bin/gvsh $(OUT)/bin/nethub $(OUT)/bin/gvxtranslate \
-         $(OUT)/bin/gvxprintd
+         $(OUT)/bin/gvxprintd $(OUT)/bin/x8proxy
 
 # gvxctl: the session supervisor
 GVXCTL_SRC := gvxctl/gvxctl.c gvxctl/config.c gvxctl/keyboard.c gvxctl/release.c
@@ -108,6 +108,15 @@ $(OUT)/bin/gvxprintd: $(PRINTD_SRC) $(PRINTD_HDR) $(LIBVFS)
 $(OUT)/tests/test_printd: tests/unit/test_printd.c printd/pcl.c printd/psfont.c $(PRINTD_HDR) tests/unit/harness.h $(OUT)/bin/gvxprintd
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -Iprintd $(CFLAGS) $(WFLAGS) -DGVXPRINTD_BIN='"$(OUT)/bin/gvxprintd"' -o $@ $< printd/pcl.c printd/psfont.c -lm
+
+# x8proxy: the 8-bit display (its test needs an Xvfb, and is skipped without one)
+$(OUT)/bin/x8proxy: x8proxy/x8proxy.c $(OUT)/bin/gvxtranslate
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(WFLAGS) -o $@ $< $$($(OUT)/bin/gvxtranslate flags x11) $$($(OUT)/bin/gvxtranslate flags xau)
+
+$(OUT)/tests/test_x8proxy: tests/unit/test_x8proxy.c tests/unit/harness.h $(OUT)/bin/x8proxy
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WFLAGS) -DX8PROXY_BIN='"$(OUT)/bin/x8proxy"' -o $@ $< $$($(OUT)/bin/gvxtranslate flags x11)
 
 # nethub: the virtual Ethernet segment between installs
 $(OUT)/bin/nethub: nethub/nethub.c
