@@ -184,7 +184,7 @@ The default keyboard mapping is for a US English keyboard.
 
 ## Changelog
 
-**v0.1.5 (12/20/2026)**
+**v0.1.6 (12/20/2026)**
 - Revert SHM change
 
 **v0.1.5 (12/16/2026)**

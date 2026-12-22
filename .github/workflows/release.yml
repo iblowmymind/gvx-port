@@ -3,7 +3,13 @@
 # unit tests, packages each as gvx-port-<version>-<platform>.tar.gz (install.sh, README.md and
 # release/<id>) with its .sha256, installs each package into a temporary directory with
 # install.sh and checks the install with "gvxctl doctor", then publishes a GitHub release
-# named after the tag with the four packages.
+# named after the tag with the four packages and the commits since the previous tag as notes.
+#
+# Making a release: a commit "release: vX.Y.Z" on main sets VERSION and adds the README
+# changelog entry, then that commit is tagged and the tag pushed:
+#   git tag vX.Y.Z COMMIT && git push origin vX.Y.Z
+# This workflow does not wait for ci.yml (which boots GlobalView): check ci on the release
+# commit before pushing the tag.
 #
 # Built without a license: none is ever part of a package.  The NS volume is not part of it
 # either: GlobalView creates it on the user's machine the first time it starts and installs
@@ -158,6 +164,9 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # (the notes list the commits since the previous tag)
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -169,9 +178,14 @@ jobs:
           ls -R out
           n=$(ls out/*/*.tar.gz | wc -l)
           [ "$n" -eq 4 ] || { echo "$n packages, not 4"; exit 1; }
+          {
+            echo "# Xerox GlobalView for X 2.3.3"
+            echo
+            echo "Download the package for your computer, extract it and run \`./install.sh\`, and follow the instructions."
+            echo
+            sh packaging/release-notes.sh "$TAG"
+          } > notes.md
+          cat notes.md
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
-              --generate-notes --notes "# Xerox GlobalView for X 2.3.3
-
-          Download the package for your computer, extract it and run \`./install.sh\`, and follow the instructions."
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file notes.md
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber out/*/*.tar.gz out/*/*.tar.gz.sha256
