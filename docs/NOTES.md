@@ -662,3 +662,21 @@ Session tests: xdotool getwindowgeometry adds the frame's offset once more under
 openbox (clicks landed one field too low: "the logon sheet stays"); lib.sh takes the
 corner from xwininfo, and logon.sh waits until a new sheet is drawn.
 
+
+## Opening another program's file: BoundsFault in AutoRecProc (Dec 22)
+Double-clicking an imported file (here a scan named *.xif) asks the registered converters
+whether they recognize it (CvRegisterImpl.AutoRecognize).  The one of "Link
+To Mastersoft Word For Word" (WFWLinkImpl.AutoRecProc) runs `/wfw/WFWAutoRec FILE` through
+a pipe, reads four bytes, a big-endian number (format << 4 | version), and raises BoundsFault
+when it is above 65535.  WFWAutoRec printf()s two lines and write(2)s the number to
+descriptor 1.  Under Solaris stdio the lines stay in the buffer until exit, so the number is
+first in the pipe; the runtime flushed stdout after every printf, GlobalView took "rc =" for
+the number, and any file that got this far would end the session, whatever its type.  Now
+printed text stays in the buffer when stdout is a pipe (`runtime/rt_stdout.h`), as on
+Solaris; terminals and log files still get it at once.  setbuf(stdout, NULL) is honoured.
+
+The scan itself still does not open.  GlobalView gives it the "XIF Document" icon by its name,
+but its XIF is an interchange format that begins with "MDI/4.0" to "MDI/6.0" (XIF Basics,
+CheckVersion), while the scan is a Xerox Image File, an extended TIFF ("< eXtended ",
+compression 0x876B).  The converter options sheet comes up, and Start ends without a document
+or a message.  No reader for the TIFF kind was found in the GVX tree.

@@ -9,6 +9,7 @@
  */
 #include "host.h"
 #include "rt.h"
+#include "rt_stdout.h"
 #include "layout.h"
 #include "rt_expose.h"
 #include "rt_resize.h"
@@ -543,7 +544,7 @@ static uint32_t t_fprintf(CPU *C)
     char buf[16384];
     size_t n = gformat(C, buf, sizeof buf, gstr(A(1)), src_regs, 2);
     FILE *f = hf(A(0));
-    if (f) { fwrite(buf, 1, n, f); if (f == stderr || f == stdout) fflush(f); }
+    if (f) { fwrite(buf, 1, n, f); if (f == stderr || f == stdout) rt_out_flush(f); }
     RETURN(n);
 }
 static uint32_t t_vfprintf(CPU *C)
@@ -551,14 +552,14 @@ static uint32_t t_vfprintf(CPU *C)
     char buf[16384];
     size_t n = gformat(C, buf, sizeof buf, gstr(A(1)), src_mem, A(2));
     FILE *f = hf(A(0));
-    if (f) { fwrite(buf, 1, n, f); fflush(f); }
+    if (f) { fwrite(buf, 1, n, f); rt_out_flush(f); }
     RETURN(n);
 }
 static uint32_t t_printf(CPU *C)
 {
     char buf[16384];
     size_t n = gformat(C, buf, sizeof buf, gstr(A(0)), src_regs, 1);
-    fwrite(buf, 1, n, stdout); fflush(stdout);
+    fwrite(buf, 1, n, stdout); rt_out_flush(stdout);
     RETURN(n);
 }
 static uint32_t t_sprintf(CPU *C)
@@ -1397,7 +1398,8 @@ static uint32_t t_sigismember(CPU *C) { uint32_t s = A(1) - 1; RETURN(s < 128 ? 
 static uint32_t rand_next = 1;
 static uint32_t t_rand(CPU *C) { rand_next = rand_next * 1103515245 + 12345; RETURN((rand_next >> 16) & 0x7fff); }
 static uint32_t t_srand(CPU *C) { rand_next = A(0); RETURN(0); }
-static uint32_t t_setbuf(CPU *C) { RETURN(0); }
+/* (only setbuf(stdout, NULL) matters: rt_stdout.h) */
+static uint32_t t_setbuf(CPU *C) { FILE *f = hf(A(0)); if (f && f == stdout && !A(1)) setvbuf(f, NULL, _IONBF, 0); RETURN(0); }
 static uint32_t t_isupper(CPU *C) { RETURN(isupper((int)A(0)) ? 1 : 0); }
 static uint32_t t_rewind(CPU *C) { FILE *f = hf(A(0)); if (f) { rewind(f); gfl(A(0), f); } RETURN(0); }
 static uint32_t t___flsbuf(CPU *C) { FILE *f = hf(A(1)); RETURN(f ? fputc((int)A(0) & 0xff, f) : -1); }
@@ -1419,7 +1421,7 @@ static uint32_t t_vprintf(CPU *C)
 {
     char buf[16384];
     size_t n = gformat(C, buf, sizeof buf, gstr(A(0)), src_mem, A(1));
-    fwrite(buf, 1, n, stdout); fflush(stdout);
+    fwrite(buf, 1, n, stdout); rt_out_flush(stdout);
     RETURN(n);
 }
 static uint32_t t_openlog(CPU *C) { RETURN(0); }

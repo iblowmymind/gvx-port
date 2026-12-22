@@ -12,6 +12,7 @@
  */
 #include "host.h"
 #include "rt.h"
+#include "rt_stdout.h"
 #include <stddef.h>
 #include <sys/stat.h>
 #include <stdlib.h>
@@ -399,7 +400,7 @@ static uint32_t t_printf(CPU *C)
     char buf[16384];
     size_t n = gformat(C, buf, sizeof buf, gstr(A(0)), src_regs, 1);
     fwrite(buf, 1, n, stdout);
-    fflush(stdout);
+    rt_out_flush(stdout);
     RETURN(n);
 }
 static uint32_t t_sprintf(CPU *C)
