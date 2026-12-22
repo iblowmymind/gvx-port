@@ -15,6 +15,7 @@
 #include "rt_resize.h"
 #include <sys/uio.h>
 #include <sys/utsname.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -2373,6 +2374,50 @@ static uint32_t t_sbrk(CPU *C)
 static uint32_t t_strncasecmp(CPU *C) { RETURN(strncasecmp(gstr(A(0)), gstr(A(1)), A(2))); }
 static uint32_t t_strspn(CPU *C) { RETURN(strspn(gstr(A(0)), gstr(A(1)))); }
 static uint32_t t_endpwent(CPU *C) { RETURN(0); }
+/* ---- imports of the Mastersoft document filters ---- */
+static uint32_t t_strcspn(CPU *C) { RETURN(strcspn(gstr(A(0)), gstr(A(1)))); }
+static uint32_t t_memchr(CPU *C)
+{
+    const char *s = G2H(A(0)), *r = memchr(s, (int)(A(1) & 0xff), A(2));
+    RETURN(r ? A(0) + (uint32_t)(r - s) : 0);
+}
+static uint32_t t_bsearch(CPU *C)
+{
+    uint32_t key = A(0), base = A(1), lo = 0, hi = A(2), sz = A(3), cmp = A(4);
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        int32_t r = (int32_t)rt_call_guest(C, cmp, 2, key, base + mid * sz);
+        if (!r) RETURN(base + mid * sz);
+        if (r < 0) hi = mid; else lo = mid + 1;
+    }
+    RETURN(0);
+}
+/* modf(double in %o0:%o1, double *): the fraction in %f0/%f1 */
+static uint32_t t_modf(CPU *C)
+{
+    uint64_t u = ((uint64_t)A(0) << 32) | A(1);
+    double d, ip;
+    memcpy(&d, &u, 8);
+    d = modf(d, &ip);
+    memcpy(&u, &ip, 8);
+    ST32(A(2), (uint32_t)(u >> 32)); ST32(A(2) + 4, (uint32_t)u);
+    memcpy(&u, &d, 8);
+    C->f[0] = (uint32_t)(u >> 32); C->f[1] = (uint32_t)u;
+    RETURN(0);
+}
+/* fp_rnd has the values of the FSR's RD field, fp_except those of its accrued exceptions */
+static uint32_t t__fpsetround(CPU *C)
+{
+    uint32_t old = C->fsr;
+    rt_set_fsr(C, (old & 0x3fffffff) | (A(0) & 3) << 30);
+    RETURN(old >> 30);
+}
+static uint32_t t__fpsetsticky(CPU *C)
+{
+    uint32_t old = C->fsr;
+    rt_set_fsr(C, (old & ~0x3e0u) | (A(0) & 0x1f) << 5);
+    RETURN((old >> 5) & 0x1f);
+}
 
 struct lthunk { const char *name; rt_thunk_fn fn; };
 static const struct lthunk lthunks[] = {
@@ -2388,7 +2433,7 @@ static const struct lthunk lthunks[] = {
     T(ttyname), T(sysconf), T(wait), T(waitpid), T(select), T(malloc), T(calloc), T(free), T(realloc),
     T(strlen), T(strcpy), T(strncpy), T(strcat), T(strncat), T(strcmp), T(strncmp), T(strcasecmp), T(strchr),
     T(strrchr), T(strpbrk), T(strstr), T(strdup), T(strtok), T(memcpy), T(memset), T(memcmp), T(bcopy), T(bzero),
-    T(atoi), T(atol), T(abs), T(isascii), T(isspace), T(atof), T(__dtou), T(__ftou), T(__assert), T(_thr_self), {"_cond_signal", t__cond_ok}, {"_cond_wait", t__cond_ok}, T(_write), T(memmove), T(authdes_create), T(xdrmem_create), T(dlopen), T(dlsym), T(dlerror), T(uname), T(tempnam), T(tmpnam), T(_cleanup), T(readv), T(writev), T(ungetc), T(fdopen), T(mblen), T(mbtowc), T(wctomb), T(mbstowcs), T(wcstombs), T(wslen), T(wscpy), T(qsort), T(strtol), T(tolower), T(toupper), T(getenv), T(putenv), T(fopen), T(fclose), T(fflush),
+    T(atoi), T(atol), T(abs), T(isascii), T(isspace), T(atof), T(__dtou), T(__ftou), T(__assert), T(_thr_self), {"_cond_signal", t__cond_ok}, {"_cond_wait", t__cond_ok}, T(_write), T(memmove), T(authdes_create), T(xdrmem_create), T(dlopen), T(dlsym), T(dlerror), T(uname), T(tempnam), T(tmpnam), T(_cleanup), T(readv), T(writev), T(ungetc), T(fdopen), T(mblen), T(mbtowc), T(wctomb), T(mbstowcs), T(wcstombs), T(wslen), T(wscpy), T(qsort), T(bsearch), T(memchr), T(strcspn), T(modf), T(_fpsetround), T(_fpsetsticky), T(strtol), T(tolower), T(toupper), T(getenv), T(putenv), T(fopen), T(fclose), T(fflush),
     T(fgets), T(fputs), T(puts), T(fputc), T(fgetc), T(fread), T(fwrite), T(fseek), T(ftell), T(fileno),
     T(fprintf), T(vfprintf), T(printf), T(sprintf), T(perror), T(sscanf), T(fscanf), T(localtime), T(gmtime), T(tzset),
     T(asctime), T(ctime), T(mktime), T(getpwnam), T(getpwuid), T(getgrgid), T(gethostname), T(gethostbyname),

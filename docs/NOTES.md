@@ -675,8 +675,16 @@ the number, and any file that got this far would end the session, whatever its t
 printed text stays in the buffer when stdout is a pipe (`runtime/rt_stdout.h`), as on
 Solaris; terminals and log files still get it at once.  setbuf(stdout, NULL) is honoured.
 
-The scan itself still does not open.  GlobalView gives it the "XIF Document" icon by its name,
-but its XIF is an interchange format that begins with "MDI/4.0" to "MDI/6.0" (XIF Basics,
-CheckVersion), while the scan is a Xerox Image File, an extended TIFF ("< eXtended ",
-compression 0x876B).  The converter options sheet comes up, and Start ends without a document
-or a message.  No reader for the TIFF kind was found in the GVX tree.
+A file named *.xif gets the "XIF Document" icon, and the Converter Options sheet offers XIF
+Document to GlobalView Document.  That XIF is the interchange format that begins with
+"MDI/4.0" to "MDI/6.0" (XIF Basics, CheckVersion; also what the w4w* filters write), and
+such a file converts and opens.  A Xerox Image File has the same suffix but is a TIFF: with
+XIF Document as the source, Start ends without a document or a message.  With Override System
+Choice and TIFF as the source, the destination is GlobalView Paint Color Canvas and an
+ordinary (uncompressed gray) TIFF opens as a canvas; one named *.tif gets TIFF without the
+override.  The scan of this report uses compression 34667 (XIFF 3.0 tokens), which nothing in
+GVX reads, and gives a blank canvas.
+
+The Mastersoft filters import bsearch, memchr, strcspn, modf, _fpsetround and _fpsetsticky,
+which the runtime lacked (gvxport.log: "has no native implementation yet"): the RTF reader
+w4w19f ended with status 1 and an empty file.
