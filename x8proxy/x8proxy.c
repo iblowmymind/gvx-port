@@ -967,11 +967,15 @@ static void getimage_reply(conn_t *c, const pend_t *p, const uint8_t *r, size_t 
  *             swallowed again.  The focus is given back to the window that had it
  *             before.
  *
- * X8PROXY_QUARTZ_WM=1 or =0 says whether quartz-wm is there; otherwise it is detected.
+ * X8PROXY_QUARTZ_WM=1 or =0 says whether quartz-wm is there; otherwise it is detected:
+ * when the proxy starts and, on XQuartz, again whenever a workaround would be needed until
+ * it is found.  An XQuartz that has just been started accepts connections well before its
+ * quartz-wm runs, so its absence at the start says nothing about the session.
  * X8PROXY_QUARTZ_FIXES is a list of the names above (or "none") to apply fewer than all.
  */
 enum { QZ_RAISE = 1, QZ_DIALOG = 2, QZ_REFOCUS = 4 };
-static int quartz;   /* the workarounds in force */
+static int quartz;           /* the workarounds in force */
+static int quartz_pending;   /* quartz-wm was not there yet, but may still come */
 
 static int quiet_xerror(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
 static int property_exists(Display *d, Window w, Atom property)
@@ -1002,45 +1006,74 @@ static Window window_property(Display *d, Window w, Atom property)
 /* quartz-wm does not name itself.  What tells it apart: the server is XQuartz (the root
    has _NATIVE_SCREEN_ORIGIN) and there is a _NET_SUPPORTING_WM_CHECK window without
    _NET_WM_NAME, which any other EWMH window manager sets. */
+enum { QWM_NEVER, QWM_NOT_YET, QWM_PRESENT };   /* NEVER: the server is not XQuartz */
 static int detect_quartz_wm(void)
 {
-    /* libX11 does not take the unix:N spelling, nor a launchd socket path before :N */
-    const char *name = upstream, *colon = strrchr(upstream, ':');
-    if (colon && (!strncmp(upstream, "unix:", 5) || upstream[0] == '/')) name = colon;
-    Display *d = XOpenDisplay(name);
-    if (!d) return 0;
+    /* Not every libX11 takes a launchd socket path before :N.  One that does must be given
+       it: the server behind the socket need not be the one at /tmp/.X11-unix/XN. */
+    const char *colon = strrchr(upstream, ':');
+    Display *d = strncmp(upstream, "unix:", 5) ? XOpenDisplay(upstream) : NULL;
+    if (!d && colon && (!strncmp(upstream, "unix:", 5) || upstream[0] == '/')) d = XOpenDisplay(colon);
+    if (!d) return QWM_NOT_YET;
     XSetErrorHandler(quiet_xerror);
     Window root = DefaultRootWindow(d);
     Atom origin = XInternAtom(d, "_NATIVE_SCREEN_ORIGIN", True);
     Atom check_atom = XInternAtom(d, "_NET_SUPPORTING_WM_CHECK", True);
     Atom wm_name = XInternAtom(d, "_NET_WM_NAME", True);
-    Window check = check_atom ? window_property(d, root, check_atom) : None;
-    int found = origin && property_exists(d, root, origin) && check != None &&
-                !(wm_name && property_exists(d, check, wm_name));
+    int found = QWM_NEVER;
+    if (origin && property_exists(d, root, origin)) {
+        Window check = check_atom ? window_property(d, root, check_atom) : None;
+        found = check != None && !(wm_name && property_exists(d, check, wm_name)) ? QWM_PRESENT : QWM_NOT_YET;
+    }
     XCloseDisplay(d);
     return found;
 }
-static void quartz_init(void)
+static void quartz_found(int found)
 {
-    const char *force = getenv("X8PROXY_QUARTZ_WM"), *fixes = getenv("X8PROXY_QUARTZ_FIXES");
-    int there = force && !strcmp(force, "1") ? 1 : force && !strcmp(force, "0") ? 0 : detect_quartz_wm();
-    if (there) {
+    const char *fixes = getenv("X8PROXY_QUARTZ_FIXES");
+    quartz_pending = found == QWM_NOT_YET;
+    if (found == QWM_PRESENT) {
         quartz = QZ_RAISE | QZ_DIALOG | QZ_REFOCUS;
         if (fixes)
             quartz = (strstr(fixes, "raise") ? QZ_RAISE : 0) | (strstr(fixes, "dialog") ? QZ_DIALOG : 0) |
                      (strstr(fixes, "refocus") ? QZ_REFOCUS : 0);
     }
-    info("quartz-wm %s; workarounds:%s%s%s%s", there ? "present" : "absent", quartz & QZ_RAISE ? " raise" : "",
-         quartz & QZ_DIALOG ? " dialog" : "", quartz & QZ_REFOCUS ? " refocus" : "", quartz ? "" : " none");
+}
+static void quartz_report(void (*say)(const char *, ...), const char *what)
+{
+    say("quartz-wm %s; workarounds:%s%s%s%s", what, quartz & QZ_RAISE ? " raise" : "",
+        quartz & QZ_DIALOG ? " dialog" : "", quartz & QZ_REFOCUS ? " refocus" : "", quartz ? "" : " none");
+}
+static void quartz_init(void)
+{
+    const char *force = getenv("X8PROXY_QUARTZ_WM");
+    int found = force && !strcmp(force, "1") ? QWM_PRESENT : force && !strcmp(force, "0") ? QWM_NEVER : detect_quartz_wm();
+    quartz_found(found);
+    /* on XQuartz always in the log: which launches had the workarounds, and from when */
+    quartz_report(found == QWM_NEVER ? info : warn,
+                  found == QWM_PRESENT ? "present" : found == QWM_NEVER ? "absent" : "not there yet");
+}
+/* Is this workaround in force?  Asked when it is about to be needed.  While a client has
+   the server grabbed, a new connection would wait for the proxy, and the proxy for it. */
+static conn_t *grabber;
+static int quartz_wants(int fix)
+{
+    if (quartz_pending && !grabber) {
+        quartz_found(detect_quartz_wm());
+        if (quartz) quartz_report(warn, "present now");
+    }
+    return quartz & fix;
 }
 
-/* dialog: called after the client has changed one of the properties that decide */
+/* dialog: called after the client has changed one of the properties that decide, and before
+   it maps a window (quartz-wm may have come in between) */
 static void quartz_correct_dialog(conn_t *c, uint32_t id)
 {
     win_t *w = win_find(c, id);
-    if (!(quartz & QZ_DIALOG) || !w || w->corrected) return;
+    if (!w || w->corrected) return;
     if (!w->transient || !w->fixed || w->override_redirect || w->nhints < 8) return;
     if (!(r32(c, w->hints) & InputHint) || r32(c, w->hints + 4) != 0) return;
+    if (!quartz_wants(QZ_DIALOG)) return;
 
     uint8_t p[24 + sizeof w->hints] = {18, PropModeReplace};   /* ChangeProperty */
     size_t n = 24 + w->nhints;
@@ -1069,7 +1102,7 @@ static void quartz_correct_dialog(conn_t *c, uint32_t id)
 static void quartz_focus_in(conn_t *c, uint32_t id)
 {
     win_t *w = win_find(c, id);
-    if (!(quartz & QZ_REFOCUS) || !w || !w->toplevel || c->focus_win == id) return;
+    if (!w || !w->toplevel || c->focus_win == id) return;
     if (w->corrected && !w->return_focus) w->return_focus = c->focus_win;
     c->focus_win = id;
 }
@@ -1098,7 +1131,7 @@ static void quartz_unmapped(conn_t *c, uint32_t id)
 {
     uint64_t now = now_ms();
     win_t *last = c->last_map_win ? win_find(c, c->last_map_win) : NULL;
-    if ((quartz & QZ_RAISE) && last && c->last_map_win != id && last->mapped && now - c->last_map_ms <= 100) {
+    if (last && c->last_map_win != id && last->mapped && now - c->last_map_ms <= 100 && quartz_wants(QZ_RAISE)) {
         c->raise_win = c->last_map_win;
         c->raise_due_ms = now + 20;   /* once quartz-wm has dealt with the unmap */
     }
@@ -1271,6 +1304,15 @@ static void handle_request(conn_t *c, uint8_t *q, size_t len)
         break;
     case 2:     /* ChangeWindowAttributes */
         window_values(c, q, len, 8);
+        break;
+    case 8:     /* MapWindow */
+        quartz_correct_dialog(c, r32(c, q + 4));
+        break;
+    case 36:    /* GrabServer */
+        grabber = c;
+        break;
+    case 37:    /* UngrabServer */
+        if (grabber == c) grabber = NULL;
         break;
     case 14:    /* GetGeometry */
         pend_add(c, RP_GEOMETRY);
@@ -1816,6 +1858,7 @@ static void map_free(map_t *m, int records)
 }
 static void conn_free(conn_t *c)
 {
+    if (grabber == c) grabber = NULL;
     close(c->cfd);
     if (c->sfd >= 0) close(c->sfd);
     while (c->pend) { pend_t *p = c->pend; c->pend = p->next; pend_free(p); }
