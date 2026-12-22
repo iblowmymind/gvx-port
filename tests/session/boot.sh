@@ -27,8 +27,15 @@ esac
 before=$(loaded)
 start_session
 t0=$(date +%s)
-wait_for "$limit" "logon sheet" has_window "Logon Option Sheet" ||
+# (a session that ended, GlobalView having crashed or refused to start, will show none)
+booted_or_ended() { has_window "Logon Option Sheet" || ! session_running; }
+wait_for "$limit" "boot over" booted_or_ended ||
     fail "no logon sheet after $limit s (see $GVX_HOME/logs)"
+if ! has_window "Logon Option Sheet"; then
+    crash=$GVX_HOME/logs/XWSCrashSummary
+    [ -f "$crash" ] && sed -n '/^Xlib:/p; /^reason for crash:/,/^thread stack trace:/p' "$crash" | grep -vE '^(=+|thread.*)?$'
+    fail "the session ended after $(( $(date +%s) - t0 )) s without a logon sheet (see $GVX_HOME/logs)"
+fi
 say "$(( $(date +%s) - t0 )) s to the logon sheet"
 now=$(loaded)
 # (GlobalView starts install.log afresh when it boots)

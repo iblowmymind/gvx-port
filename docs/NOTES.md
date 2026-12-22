@@ -147,6 +147,10 @@ cache must be (re)filled after newAppls install (now `gvxtranslate modules`).
 - Display: GlobalView's raster code assumes Sun's default colormap (white = pixel 0,
   black = 1) and cannot initialise 24-bit screens; x8proxy presents an 8-bit
   screen when the display does not match (see below).  Test display: Xvfb -blackpixel 1 -whitepixel 0.
+- Byte order: GlobalView is a big-endian X client, and x8proxy keeps the client's byte order
+  towards the server.  Newer X servers refuse such clients unless started with
+  `+byteswappedclients` ("Prohibited client endianness" in XWSCrashSummary, "Unable to open X
+  display").  XQuartz 2.8.7's servers do; its app passes the option, a bare Xvfb needs it (ci.yml).
 - Keyboard: Star key names are layout positions; the PC file takes its typing block and
   LayoutID 33 from SunType5Keyboard.data (gvxctl/keyboard.c).  Non-typing keys use
   gvx-port's modern layout: F1-F10 are the Type 5 soft keys, F11/F12 OPEN/PROPS,
