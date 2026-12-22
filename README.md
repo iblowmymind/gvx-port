@@ -184,6 +184,12 @@ The default keyboard mapping is for a US English keyboard.
 
 ## Changelog
 
+**v0.1.7 (12/22/2026)**
+- Fix blank windows, freezes and crashes when resizing quickly
+- Fix title bars on confirmation windows (XQuartz)
+- Fix crash when opening some XIF files
+- Fix RTF conversion
+
 **v0.1.6 (12/20/2026)**
 - Revert SHM change
 
